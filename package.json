@@ -1,0 +1,49 @@
+{
+  "name": "@flowstack-build/cli",
+  "version": "0.2.0",
+  "license": "MIT",
+  "description": "Start a trading app on Flowstack or bring one you have, and let your coding agent follow its deploys",
+  "homepage": "https://flowstack.build",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flowstack-build/cli.git"
+  },
+  "bugs": "https://github.com/flowstack-build/cli/issues",
+  "type": "module",
+  "bin": {
+    "flowstack": "dist/flowstack.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --dir test",
+    "test:deploy": "vitest run --dir test-deploy"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "esbuild-wasm": "0.28.2",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@flowstack-build/deploy-action": "0.1.0",
+    "@flowstack-build/deploy-api": "0.0.0",
+    "@noble/hashes": "2.5.1",
+    "@noble/secp256k1": "3.3.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "0.28.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.0",
+    "vitest": "^5.1.0",
+    "yaml": "2.9.1"
+  }
+}

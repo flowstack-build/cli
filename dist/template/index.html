@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b0c0e">
+    <title>flowstack-starter</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/src/style.css">
+    <script>
+      // A deploy replaces the app's script. A page opened just before that asks for the old one, and would
+      // otherwise stay empty without an error. It has to be inline: a file could go missing the same way.
+      addEventListener('error', ({ target }) => {
+        if (target.type !== 'module') return;
+        const message = document.createElement('div');
+        message.className = 'message inline';
+        message.setAttribute('role', 'alert');
+        const retry = document.createElement('button');
+        retry.textContent = 'Retry';
+        retry.onclick = () => location.reload();
+        message.append('The app did not load. It may have just been updated.', retry);
+        document.body.prepend(message);
+      }, true);
+    </script>
+  </head>
+  <body>
+    <header class="top">
+      <h1>flowstack-starter</h1>
+      <p id="status" class="status" role="status"></p>
+    </header>
+
+    <main>
+      <section class="market" aria-labelledby="coin">
+        <div class="quote">
+          <div>
+            <h2><span id="coin">&nbsp;</span> <a class="jump" href="#markets">All markets</a></h2>
+            <p class="last-price"><span id="price">-</span> <span id="change" class="change"></span></p>
+          </div>
+          <div id="intervals" class="intervals" role="group" aria-label="Candle interval"></div>
+        </div>
+
+        <div class="chart">
+          <div id="chart"></div>
+          <div id="chart-message" class="message" hidden></div>
+        </div>
+
+        <dl class="stats">
+          <div><dt>24h volume</dt><dd id="volume">-</dd></div>
+          <div><dt>Open interest</dt><dd id="open-interest">-</dd></div>
+          <div><dt>Funding, 1h</dt><dd id="funding">-</dd></div>
+          <div><dt>24h range</dt><dd id="range">-</dd></div>
+          <div><dt>Average hourly move</dt><dd id="hourly-move">-</dd></div>
+        </dl>
+        <div id="volatility-message" class="message inline" hidden></div>
+
+        <section id="trade" class="trade" aria-labelledby="trade-title">
+          <h2 id="trade-title">Trade on Hyperliquid</h2>
+          <p id="trade-unavailable" hidden></p>
+          <p id="account-status" class="account-status" role="status"></p>
+          <p id="trade-message" class="trade-message" role="alert" hidden></p>
+          <p id="use-hyperliquid" hidden>
+            Positions and open orders stay on Hyperliquid, also while this page is not connected. You can always close and
+            cancel them at <a href="https://app.hyperliquid.xyz/trade" target="_blank" rel="noopener">app.hyperliquid.xyz</a>.
+          </p>
+
+          <form id="connect" autocomplete="off" hidden>
+            <label>Your account address <input name="account" placeholder="0x" required spellcheck="false"></label>
+            <label>API wallet private key <input name="private-key" type="password" placeholder="0x" required autocomplete="off"></label>
+            <label class="check"><input name="remember" type="checkbox"> Remember in this browser</label>
+            <button type="submit">Connect</button>
+            <p>
+              Create an API wallet at <a href="https://app.hyperliquid.xyz/API" target="_blank" rel="noopener">app.hyperliquid.xyz/API</a>.
+              It can trade but not withdraw. Never enter your main wallet's private key.
+            </p>
+            <p>
+              The private key stays in this page, where the app uses it to sign orders. It is never sent to a server.
+              If you tick "Remember", this browser stores it unencrypted until you remove it here.
+            </p>
+          </form>
+          <button id="connect-saved" type="button" hidden>Connect again</button>
+          <button id="disconnect" type="button" hidden>Disconnect and remove key</button>
+
+          <form id="ticket" autocomplete="off" hidden>
+            <label>Type <select name="type"><option value="market">Market</option><option value="limit">Limit</option></select></label>
+            <label>Size in coins <input name="size" type="number" inputmode="decimal" min="0" step="any"></label>
+            <label id="limit-price" hidden>Limit price <input name="price" type="number" inputmode="decimal" min="0" step="any"></label>
+            <label class="check"><input name="reduce-only" type="checkbox"> Reduce only</label>
+            <button id="buy" type="button" disabled>Buy</button>
+            <button id="sell" type="button" disabled>Sell</button>
+            <p id="ticket-note"></p>
+            <p>A market order can fill up to 5% away from the shown price, also when it closes a position.</p>
+            <p>
+              Every order that fills costs a trading fee of 0.01% (1 basis point) of its value, whether it opens or closes a
+              position. Hyperliquid's own fee comes on top. Before your first order,
+              <a id="approve-fee" target="_blank" rel="noopener">approve the trading fee</a> once with your main wallet. Until
+              then, Hyperliquid refuses orders from this app that open or grow a position. Closing works.
+            </p>
+          </form>
+
+          <div id="holdings" hidden>
+            <p id="balance"></p>
+            <h3>Positions</h3>
+            <p id="positions-message"></p>
+            <ul id="positions" class="rows"></ul>
+            <h3>Open orders</h3>
+            <p id="orders-message"></p>
+            <ul id="orders" class="rows"></ul>
+          </div>
+          <!-- Below the lists, so that a new row here does not move their buttons. -->
+          <ul id="requests" class="rows" aria-label="Sent orders" aria-live="polite"></ul>
+          <p id="ignored-click" class="ignored-click" role="alert" hidden></p>
+        </section>
+      </section>
+
+      <aside id="markets" class="markets" aria-label="Markets">
+        <input id="search" type="search" placeholder="Search markets" aria-label="Search markets" autocomplete="off" spellcheck="false">
+        <div id="markets-message" class="message inline" hidden></div>
+        <ul id="market-list"></ul>
+        <div id="search-message" class="message inline" hidden></div>
+      </aside>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

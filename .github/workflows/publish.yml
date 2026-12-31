@@ -1,0 +1,62 @@
+name: Publish
+
+# Publishes this package to npm when a tag such as v1.2.3 is pushed.
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: publish
+
+jobs:
+  publish:
+    # Not in a fork, where npm would refuse it anyway.
+    if: github.repository == 'flowstack-build/cli'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Before npm runs, because npm would read an .npmrc in this folder.
+      - name: Only the expected files
+        run: |
+          workflow='.github/workflows/publish.yml'
+          expected='README\.md|LICENSE|package\.json|dist/flowstack\.js|dist/template/gitignore|dist/template/.+\.(ts|css|html|svg|json|md|yml)'
+          for file in README.md LICENSE package.json dist/flowstack.js dist/template/package.json "$workflow"; do
+            [ -s "$file" ] || { echo "::error::$file is missing or empty."; exit 1; }
+          done
+          odd=$(find . -path ./.git -prune -o ! -type f ! -type d -print)
+          other=$(find . -path ./.git -prune -o -type f -print | sed 's|^\./||' | grep -vxE "$expected|${workflow//./\\.}" || [ $? = 1 ])
+          if [ -n "$odd$other" ]; then
+            echo "$odd$other"
+            echo "::error::These files do not belong here. They are listed right above this message."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Only the version of the tag, and only a new one
+        run: |
+          version=$(jq -r .version package.json)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but package.json has version $version."
+            exit 1
+          fi
+          published=$(npm view @flowstack-build/cli versions --json)
+          if grep -qF "\"$version\"" <<< "$published"; then
+            echo "::error::@flowstack-build/cli $version is already on npm."
+            exit 1
+          fi
+
+      # npm signs in with this workflow's identity, and adds the provenance by itself.
+      - run: npm publish --ignore-scripts

@@ -1,0 +1,36 @@
+name: Deploy to Flowstack
+
+on:
+  push:
+    branches: ['**']
+  # Removes a branch's preview when the branch is deleted.
+  delete:
+
+permissions:
+  contents: read
+  id-token: write
+
+# One run per branch at a time, so the newest push is the one that stays live.
+concurrency:
+  group: flowstack-${{ github.event_name == 'delete' && format('refs/heads/{0}', github.event.ref) || github.ref }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name != 'delete'
+      - uses: actions/setup-node@v7
+        if: github.event_name != 'delete'
+        with:
+          node-version: '24'
+          # Otherwise setup-node fails apps that name npm as packageManager but have no lockfile.
+          package-manager-cache: false
+      - uses: flowstack-build/deploy-action@v1
+        id: deploy
+        with:
+          # All keys and settings of the app, as lines NAME=value in one secret. The deploy says which ones the app needs.
+          values: ${{ secrets.FLOWSTACK_VALUES }}
+        # Keys and settings for api/ routes, one line each, for those that are not in that secret. A route reads this one as env.DATA_API_KEY.
+        # env:
+        #   FLOWSTACK_ENV_DATA_API_KEY: ${{ secrets.DATA_API_KEY }}
