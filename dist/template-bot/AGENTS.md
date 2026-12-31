@@ -1,0 +1,97 @@
+# flowstack-starter
+
+A paper bot that runs on Flowstack: it trades with play money at Kraken's real prices, also while nobody has the page open.
+This file is for the coding agent working on it. The user may never have run a server, so explain in plain words what you did.
+
+## How it works
+
+Flowstack calls `/api/run` once a minute. A run loads the candles that ended since the last one, asks the rule about each
+of them in order, and saves trades, play money and the last candle in SQLite. Soon after the run, the server ends until the next minute.
+Everything that is only in memory is then gone. Every `time` in the code and the database is the end of a candle.
+
+| File | What | Change it for |
+| --- | --- | --- |
+| `strategy.js` | The rule, the markets, the length of a candle, the play money, fee and slippage | **Almost every wish of the user** |
+| `strategy.test.js` | What the rule does with some prices | Every change of the rule |
+| `bot.js` | One run, and the numbers for the page | Other kinds of trades, such as half of the money or short |
+| `bot.test.js` | Checks each candle, fee and transaction | Leave it. It has to pass with every rule |
+| `kraken.js` | Loads the candles | Another exchange |
+| `alerts.js` | Messages to Discord or Telegram | Other texts |
+| `database.js` | The tables | New data to keep |
+| `server.js` | The addresses `/api/run`, `/api/run-once` and `/api/state` | Rarely |
+| `public/index.html` | The page, without a build | What the user wants to see |
+| `vercel.json` | How often the bot runs, at most once a minute, in UTC | Rarely |
+
+## Change the rule
+
+`decide(candles, position, market)` returns `'buy'`, `'sell'` or nothing. For a stop, compare the newest `close` with `position.price`. Change `RULE` with it,
+which the page shows, and set `IS_EXAMPLE` to `false`. `strategy.test.js` then fails: write there what the new rule does with these prices.
+
+- **Use only the arguments,** no clock, no `fetch` and no random number. Otherwise the bot decides differently when it has to catch up.
+- For a rule on hours or days, make the candles longer with `MINUTES`, not `CANDLES` larger: Kraken keeps 720, and what the rule needs is missing for catching up.
+- Keep the list of markets below ten, because a run has 30 seconds. Never set `FEE` or `SLIPPAGE` to 0 to make the result look better. Ask the user for the fee of their account.
+
+A bot that has run already keeps its trades and its play money. What a change does to it:
+
+- **`START_BALANCE`:** counts only for markets that the bot has not looked at yet. The others go on with what they have.
+- **`MINUTES`:** the bot goes on with the first candle of the new length that ends after the last one that it looked at.
+- **`FEE`, `SLIPPAGE`:** count from the next order on. Old trades keep theirs.
+- **A market:** a new one, such as `XRP/USD`, starts with `START_BALANCE`. A removed one leaves the page with its trades and result, and goes on if it comes back.
+- **To start again from nothing,** give the file in `database.js` another name. Tell the user first: the page then no longer shows the old trades.
+
+## Never break this
+
+- **A candle trades once, and trades, play money and the last candle are saved together.** Keep all of that in the one `db.transaction()` in `bot.js`,
+  read the last candle inside it, and never `await` in it. Two runs can come at the same time, and a run can break off anywhere.
+- **Never make up a price.** If Kraken does not answer, the run fails, the page says so, and the next run catches up. No default, no last price, no sample data.
+- **Do the whole work before the answer** of `/api/run`, and in less than 30 seconds. No `setInterval` for the bot: the server does not stay on.
+- Keep the check of `CRON_SECRET`. Flowstack sets the value and sends it. The answer to others never says more than "Unauthorized".
+- Keep "play money" on the page and in the alerts, and what the bot missed. Put text on the page only with `textContent`.
+
+## Try it on this computer
+
+```sh
+npm install
+npm test
+npm run dev
+```
+
+Open http://localhost:3000 and press "Run the bot once". The first run goes through the last hours of real candles, so the page shows at once what the rule
+would have done. To see that again after a change, stop the server, delete `data.db`, and start it again.
+
+## Put it online
+
+The first push makes the page public and starts the bot. Ask the user before it.
+
+```sh
+git add .
+git commit -m "First version"
+gh repo create flowstack-starter --private --source . --push
+```
+
+It is then at https://flowstack-starter.flowstack.build, and starts with the first candle after its first run. Every push to `master` updates it, and keeps
+its trades. Follow a deploy with the Flowstack MCP server's `deploy_status` with `wait`. A Flowstack account can have 3 live apps with a server like this one.
+
+**Try a change on a branch:** its preview has a database of its own, trades nothing by itself, sends no alerts, and has the button, for everyone with the address.
+
+## Alerts
+
+1. Ask the user to write the values into a file `.env` in this folder, and never into the chat:
+   `DISCORD_WEBHOOK_URL=...` for Discord, or `TELEGRAM_BOT_TOKEN=...` and `TELEGRAM_CHAT_ID=...` for Telegram.
+2. `npm run test-alert` sends one message.
+3. Ask the user to store the file on GitHub with `gh secret set FLOWSTACK_VALUES < .env`. It replaces the whole list, so keep `.env` complete. Then push, or `gh run rerun <id>`.
+
+Only the live app sends alerts, for trades from then on. If one fails, the next run tries it again. In rare cases it can come twice, with the same number.
+
+## When something is wrong
+
+- **Read the app's log first:** `app_logs` of the Flowstack MCP server. It counts every run of the job by its HTTP status, and has the reason of each that failed.
+- **To go back,** run `git revert --no-edit <commit>` and push. The trades stay as they are. Never use `git reset` or a force push.
+- **To stop the bot,** remove `crons` from `vercel.json` and push. "Take offline" at https://app.flowstack.build also deletes its trades for good.
+- There are no backups of `data.db`: https://flowstack.build/docs/own-server.md says how to keep a copy.
+
+## What Flowstack cannot do
+
+- **Place real orders from this bot.** Say so plainly. Never ask for a key of an exchange or a wallet, and store none: not in the code, not in `.env`, not on GitHub.
+- Act within a second. The bot looks once a minute, and a run can be late. A trade that the page calls "noticed late" has a price that nobody could have got any more.
+- Show what real trading would earn. This is a test of a rule: no order book, no market that moves because of the order.

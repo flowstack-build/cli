@@ -28,8 +28,8 @@ jobs:
       - name: Only the expected files
         run: |
           workflow='.github/workflows/publish.yml'
-          expected='README\.md|LICENSE|package\.json|dist/flowstack\.js|dist/template/gitignore|dist/template/.+\.(ts|css|html|svg|json|md|yml)'
-          for file in README.md LICENSE package.json dist/flowstack.js dist/template/package.json "$workflow"; do
+          expected='README\.md|LICENSE|package\.json|dist/flowstack\.js|dist/template(-bot)?/gitignore|dist/template(-bot)?/.+\.(ts|css|html|svg|json|md|yml)|dist/template-bot/[a-z.]+\.js'
+          for file in README.md LICENSE package.json dist/flowstack.js dist/template/package.json dist/template-bot/package.json "$workflow"; do
             [ -s "$file" ] || { echo "::error::$file is missing or empty."; exit 1; }
           done
           odd=$(find . -path ./.git -prune -o ! -type f ! -type d -print)

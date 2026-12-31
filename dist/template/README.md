@@ -1,6 +1,6 @@
 # flowstack-starter
 
-A trading app with live Hyperliquid prices and candles. Push it to GitHub and
+A trading app with live Hyperliquid prices, candles and orders. Push it to GitHub and
 [Flowstack](https://flowstack.build) puts it online.
 
 ## Run it
@@ -63,8 +63,8 @@ keep `.env` complete.
 
 ## Trading
 
-The app has an order ticket for Hyperliquid, but trading through Flowstack is not
-switched on yet. Until then the app says so in place of the ticket.
+The app has an order ticket for Hyperliquid. A trader connects by typing the private key
+of a Hyperliquid API wallet into the app. The key stays in their browser.
 
-Once it is on, a trader connects by typing the private key of a Hyperliquid API wallet
-into the app. The key stays in their browser.
+Orders are real, and trading works only at the app's flowstack.build address, not on
+localhost. Push a branch and use its preview to try a change.

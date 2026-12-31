@@ -5,9 +5,10 @@ import {
   type Candle, type Interval, type RawCandle, type RawStats,
 } from './hyperliquid';
 import { MarketList } from './market-list';
+import { beat } from './pause';
 import { HyperliquidStream, type StreamStatus } from './stream';
 import { TradePanel } from './trade-panel';
-import { prices } from './trading';
+import { account, prices } from './trading';
 
 const CANDLES_SHOWN = 500;
 const APP_NAME = document.title;
@@ -25,7 +26,8 @@ let volatilityRequest = new AbortController();
 const chart = new CandleChart($('chart'));
 const list = new MarketList($('market-list'), next => {
   selectMarket(next);
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  // At once: a smooth scroll would pass the trading buttons under a finger that taps twice.
+  window.scrollTo(0, 0);
 });
 const trade = new TradePanel();
 
@@ -48,7 +50,7 @@ function showStatus(status: StreamStatus) {
   $('status').textContent = {
     connecting: 'Connecting',
     live: 'Live',
-    reconnecting: 'Disconnected, prices are paused. Reconnecting',
+    reconnecting: 'Disconnected, prices are paused',
   }[status];
   // Anything that happened while disconnected was missed. Load it again, and show "-" until it is there.
   if (status === 'live' && wasDown) {
@@ -217,6 +219,8 @@ stream.subscribe<{ mids: Record<string, string> }>({ type: 'allMids' }, ({ mids 
     list.update(market);
   }
 });
+// A browser can stop the timers of a hidden tab for a minute. Prices still come every second and show that nothing sleeps.
+stream.subscribe({ type: 'activeAssetCtx', coin: 'BTC' }, () => { account.checkAwake(); beat(); });
 void loadMarkets();
 
 /** Loads again every `period`. A hidden tab skips it, and catches up as soon as it is shown. */

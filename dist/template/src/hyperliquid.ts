@@ -65,6 +65,15 @@ export function readCandle(raw: RawCandle): Candle {
   return { time: raw.t, open: Number(raw.o), high: Number(raw.h), low: Number(raw.l), close: Number(raw.c), volume: Number(raw.v) };
 }
 
+export interface Fill { id: number; time: number; coin: string; side: 'buy' | 'sell'; size: number; price: number; fee: number; clientOrderId?: string }
+
+/** What an account bought and sold from this time on, the oldest first and at most 2,000. */
+export async function fetchFills(address: string, startTime: number): Promise<Fill[]> {
+  type RawFill = { tid: number; time: number; coin: string; side: 'B' | 'A'; sz: string; px: string; fee: string; cloid?: string };
+  const fills = await info<RawFill[]>({ type: 'userFillsByTime', user: address, startTime });
+  return fills.map(({ tid, time, coin, side, sz, px, fee, cloid }) => ({ id: tid, time, coin, side: side === 'B' ? 'buy' : 'sell', size: Number(sz), price: Number(px), fee: Number(fee), clientOrderId: cloid }));
+}
+
 /** Every perpetual that is currently listed, highest 24-hour volume first. */
 export async function fetchMarkets(signal?: AbortSignal): Promise<Market[]> {
   type Listing = { name: string; szDecimals: number; isDelisted?: boolean };
@@ -105,6 +114,12 @@ export async function fetchHoldings(address: string): Promise<Holdings> {
     positions: assetPositions.map(({ position: { coin, szi } }) => ({ coin, size: Number(szi) })),
     orders: orders.map(({ coin, oid, sz, reduceOnly }) => ({ coin, id: String(oid), size: Number(sz), reduceOnly })),
   };
+}
+
+/** The leverage that Hyperliquid has for a coin right now, such as 20. It counts for every order, and can be changed elsewhere. */
+export async function fetchLeverage(address: string, coin: string): Promise<number> {
+  const { leverage } = await info<{ leverage: { value: number } }>({ type: 'activeAssetData', user: address, coin });
+  return leverage.value;
 }
 
 /** Candles from `startTime` (milliseconds) until now, oldest first. Hyperliquid keeps the latest 5,000 per interval. */

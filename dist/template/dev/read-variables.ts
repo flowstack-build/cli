@@ -8,6 +8,8 @@ export interface Read {
   earlier: string[];
   /** The code has another value, or only asks whether there is one. */
   isOptional: boolean;
+  /** Without the value, the code goes no further there: const url = process.env.URL; if (!url) return. */
+  isSkipped?: boolean;
 }
 
 const PROCESS = '(?<![\\w$])process\\d*\\??\\.env';
@@ -238,7 +240,8 @@ function* readSource(code: string, source: string, name: string, bundle?: string
     const isOwnPage = OWN_PAGE.test(key) && /^ (?:\?\?|\|\|) "https?___/.test(code.slice(end, end + 16));
     const isOptional = isOwnPage || isOptionalAt(code, index, end) || local != null && isOptionalAs(local[1]!, code, index - local[1]!.length - 3, bundle)
       || guardsOf(key).some(([from, to]) => index >= from && index < to);
-    yield { name: key, earlier, isOptional };
+    const isSkipped = local != null && !chain && code.slice(end, end + 200).match(/^;\s*if \(!([\w$]+)\) return;/)?.[1] === local[1];
+    yield { name: key, earlier, isOptional, ...isSkipped && { isSkipped } };
   }
 }
 

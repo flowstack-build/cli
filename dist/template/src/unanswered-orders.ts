@@ -10,7 +10,6 @@ export interface UnansweredOrder {
   reduceOnly: boolean;
   purpose: string;
   title: string;
-  sentAt: number;
 }
 
 export function unansweredOrders(): UnansweredOrder[] {
@@ -22,6 +21,11 @@ export function rememberOrder(order: UnansweredOrder) { save([...unansweredOrder
 
 export function forgetOrder(clientOrderId: string) {
   save(unansweredOrders().filter(order => order.clientOrderId !== clientOrderId));
+}
+
+/** Calls back when another tab of this app has the answer to an order, or its trader has checked it. */
+export function onOrderAnswered(listener: () => void) {
+  addEventListener('storage', ({ key }) => { if (key === STORAGE_KEY) listener(); });
 }
 
 function save(orders: UnansweredOrder[]) {

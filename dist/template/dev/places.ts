@@ -136,8 +136,8 @@ export function readPlaces(map: string, ours: string[], hasLines = true): Places
   return isLong && hasLines ? readPlaces(map, ours, false) : { files, own: ownCount, chunks };
 }
 
-/** A pattern for a text in the code of large bundles, where esbuild breaks long lines also inside of strings, with a backslash. */
-export const breakable = (text: string) => [...text].join('(?:\\\\\\n)?');
+/** A pattern for a text in the code of large bundles, where esbuild breaks long lines also inside of strings, with a backslash. Such a break can come right after the first quote. */
+export const breakable = (text: string) => ['', ...text, ''].join('(?:\\\\\\n)?');
 /** What stands in the place of a string with such breaks ends in the same line and column, so that the places after it stay right. */
 export function breaksOf(text: string): string {
   const [, ...rest] = text.split('\n');

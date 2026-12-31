@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>flowstack-starter</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <style>
+    :root { color-scheme: light dark; --line: light-dark(#d9dce1, #2a2d33); --quiet: light-dark(#5c626d, #9aa1ac); --alarm: light-dark(#b3261e, #ff8a80); }
+    body { max-width: 60rem; margin: 0 auto; padding: 1rem; font: 16px/1.5 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.2; } h2 { margin-top: 2rem; font-size: 1.1rem; }
+    small, .quiet { color: var(--quiet); }
+    #problem { color: var(--alarm); font-weight: 600; }
+    dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; }
+    dl div { padding: .75rem; border: 1px solid var(--line); border-radius: .5rem; }
+    dd { margin: 0; font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
+    th, td { padding: .4rem .5rem .4rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; white-space: pre-line; }
+    button { padding: .5rem 1rem; font: inherit; }
+  </style>
+</head>
+<body>
+  <h1>flowstack-starter</h1>
+  <p><b>Paper trading: play money at real prices. No order is ever placed.</b> <span id="rule"></span> All times are in UTC.</p>
+  <p id="problem" role="alert" hidden></p>
+  <p id="preview" hidden>This is not the live bot, so it does nothing by itself. Its first run goes through the last hours. <button id="run">Run the bot once</button></p>
+  <dl>
+    <div><dt>Balance</dt><dd id="balance">-</dd><small id="start"></small></div>
+    <div><dt>Result</dt><dd id="result">-</dd><small>after all fees so far</small></div>
+    <div><dt>Fees paid</dt><dd id="fees">-</dd><small id="costs"></small></div>
+    <div><dt>Last run</dt><dd id="last-run">-</dd><small id="alerts"></small></div>
+  </dl>
+  <h2>Markets and positions</h2>
+  <div class="scroll"><table id="markets"></table></div>
+  <h2>Trades <small>the last 100</small></h2>
+  <div class="scroll"><table id="trades"></table></div>
+  <h2>Missed time</h2>
+  <p class="quiet">After a pause, the bot catches up with the candles that Kraken still has. What is listed here was gone by then, so the bot never looked at it.</p>
+  <div class="scroll"><table id="missed"></table></div>
+
+  <script>
+    const find = id => document.getElementById(id);
+    const money = value => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+    const number = value => value.toLocaleString('en-US', { maximumSignificantDigits: 6 });
+    const percent = value => `${Number((value * 100).toFixed(3))} %`;
+    const time = value => value ? new Date(value).toLocaleString('en-GB', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'never';
+
+    function fill(id, heads, rows, empty) {
+      const row = (tag, cells) => {
+        const line = document.createElement('tr');
+        line.append(...cells.map(text => Object.assign(document.createElement(tag), { textContent: text })));
+        return line;
+      };
+      find(id).replaceChildren(...rows.length ? [row('th', heads), ...rows.map(cells => row('td', cells))] : [row('td', [empty])]);
+    }
+
+    function show({ now, isLive, rule, isExample, fee, slippage, lastRun, accounts, trades, totals, missed, alerts }) {
+      const worth = ({ cash, position, close }) => position ? position.size * close : cash;
+      const balance = accounts.reduce((sum, account) => sum + worth(account), 0);
+      const start = accounts.reduce((sum, account) => sum + account.start, 0);
+      find('rule').textContent = isExample ? `${rule} This rule is only an example, and not meant to earn anything.` : rule;
+      find('balance').textContent = money(balance);
+      find('start').textContent = `began with ${money(start)}`;
+      find('result').textContent = `${money(balance - start)} (${percent(balance / start - 1)})`;
+      find('fees').textContent = money(totals.fees);
+      find('costs').textContent = `in ${totals.trades} trades. An order now costs ${percent(fee)}, at a price ${percent(slippage)} worse than the candle's`;
+      find('last-run').textContent = time(lastRun?.time);
+      find('alerts').textContent = !alerts.service ? 'no alerts set up' : !isLive ? 'only the live app sends alerts' : `alerts to ${alerts.service}, ${alerts.waiting} waiting`;
+      find('preview').hidden = isLive;
+      say([
+        lastRun?.failed && `The last run failed for ${lastRun.failed}. The app's log says why, and the next run catches up.`,
+        isLive && !(now - lastRun?.time < 180_000) && 'The bot has not run in the last three minutes. A new app needs some minutes for its first run.',
+      ].filter(Boolean).join(' '));
+      fill('markets', ['Market', 'Worth', 'Holds', 'Last price'], accounts.map(account => [account.market, money(worth(account)),
+        account.position ? `${number(account.position.size)}\nbought at ${number(account.position.price)}` : 'nothing', account.time ? `${number(account.close)}\n${time(account.time)}` : 'no run yet']));
+      fill('trades', ['Time', 'Trade', 'Result'], trades.map(trade => [time(trade.time), `${trade.side} ${trade.market}\n${number(trade.size)} at ${number(trade.price)}, fee ${money(trade.fee)}`,
+        [trade.profit === null ? '' : money(trade.profit), trade.saved - trade.time > 180_000 ? `noticed late, ${time(trade.saved)}` : ''].filter(Boolean).join('\n')]), 'No trades yet.');
+      fill('missed', ['Market', 'From', 'To'], missed.map(({ market, start, end }) => [market, time(start), time(end)]), 'Nothing is missing.');
+    }
+
+    const say = problem => { Object.assign(find('problem'), { hidden: !problem, textContent: problem }); };
+    async function ask(address, options) {
+      const answer = await fetch(address, options);
+      if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+      return answer.json();
+    }
+    const load = () => ask('/api/state').then(show).catch(error => say(`These numbers are old: the bot's server did not answer (${error.message}).`));
+
+    find('run').onclick = async ({ target }) => {
+      target.disabled = true;
+      // If the run failed, the state says for what.
+      await ask('/api/run-once', { method: 'POST' }).catch(() => {});
+      await load();
+      target.disabled = false;
+    };
+    load();
+    setInterval(() => { if (!document.hidden) load(); }, 15_000);
+  </script>
+</body>
+</html>

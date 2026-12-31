@@ -42,6 +42,7 @@
         <div class="chart">
           <div id="chart"></div>
           <div id="chart-message" class="message" hidden></div>
+          <div id="volatility-message" class="message inline" hidden></div>
         </div>
 
         <dl class="stats">
@@ -51,51 +52,58 @@
           <div><dt>24h range</dt><dd id="range">-</dd></div>
           <div><dt>Average hourly move</dt><dd id="hourly-move">-</dd></div>
         </dl>
-        <div id="volatility-message" class="message inline" hidden></div>
 
         <section id="trade" class="trade" aria-labelledby="trade-title">
           <h2 id="trade-title">Trade on Hyperliquid</h2>
           <p id="trade-unavailable" hidden></p>
           <p id="account-status" class="account-status" role="status"></p>
-          <p id="trade-message" class="trade-message" role="alert" hidden></p>
-          <p id="use-hyperliquid" hidden>
-            Positions and open orders stay on Hyperliquid, also while this page is not connected. You can always close and
-            cancel them at <a href="https://app.hyperliquid.xyz/trade" target="_blank" rel="noopener">app.hyperliquid.xyz</a>.
-          </p>
 
           <form id="connect" autocomplete="off" hidden>
+            <p>You need a <a href="https://app.hyperliquid.xyz" target="_blank" rel="noopener">Hyperliquid</a> account with money in it.</p>
             <label>Your account address <input name="account" placeholder="0x" required spellcheck="false"></label>
             <label>API wallet private key <input name="private-key" type="password" placeholder="0x" required autocomplete="off"></label>
             <label class="check"><input name="remember" type="checkbox"> Remember in this browser</label>
-            <button type="submit">Connect</button>
             <p>
               Create an API wallet at <a href="https://app.hyperliquid.xyz/API" target="_blank" rel="noopener">app.hyperliquid.xyz/API</a>.
-              It can trade but not withdraw. Never enter your main wallet's private key.
+              It can trade but not withdraw. Never enter your main wallet's private key. After you connect here, that wallet
+              also has to approve the trading fee once, at tealstreet.io. On a phone, open both links in your wallet app's
+              browser, or do these two steps on a computer.
             </p>
             <p>
               The private key stays in this page, where the app uses it to sign orders. It is never sent to a server.
               If you tick "Remember", this browser stores it unencrypted until you remove it here.
             </p>
+            <button type="submit">Connect</button>
           </form>
           <button id="connect-saved" type="button" hidden>Connect again</button>
           <button id="disconnect" type="button" hidden>Disconnect and remove key</button>
 
           <form id="ticket" autocomplete="off" hidden>
             <label>Type <select name="type"><option value="market">Market</option><option value="limit">Limit</option></select></label>
-            <label>Size in coins <input name="size" type="number" inputmode="decimal" min="0" step="any"></label>
-            <label id="limit-price" hidden>Limit price <input name="price" type="number" inputmode="decimal" min="0" step="any"></label>
+            <label>Size in coins <input name="size" inputmode="decimal"></label>
+            <label id="limit-price" hidden>Limit price <input name="price" inputmode="decimal"></label>
             <label class="check"><input name="reduce-only" type="checkbox"> Reduce only</label>
-            <button id="buy" type="button" disabled>Buy</button>
-            <button id="sell" type="button" disabled>Sell</button>
+            <div class="sides">
+              <button id="buy" type="button" disabled>Buy</button>
+              <button id="sell" type="button" disabled>Sell</button>
+            </div>
             <p id="ticket-note"></p>
             <p>A market order can fill up to 5% away from the shown price, also when it closes a position.</p>
             <p>
               Every order that fills costs a trading fee of 0.01% (1 basis point) of its value, whether it opens or closes a
               position. Hyperliquid's own fee comes on top. Before your first order,
-              <a id="approve-fee" target="_blank" rel="noopener">approve the trading fee</a> once with your main wallet. Until
-              then, Hyperliquid refuses orders from this app that open or grow a position. Closing works.
+              <a id="approve-fee" target="_blank" rel="noopener">approve the trading fee at tealstreet.io</a> once. Tealstreet
+              carries this app's orders to Hyperliquid, and its page asks for your main wallet: on a phone, open the link in your wallet app's browser, or do it on a computer. Until then, Hyperliquid
+              refuses orders from this app that open or grow a position. Closing works.
             </p>
           </form>
+
+          <!-- Below the ticket, so that nothing that comes or goes moves Buy and Sell. -->
+          <p id="trade-message" class="trade-message" role="alert" hidden></p>
+          <p id="use-hyperliquid" hidden>
+            Positions and open orders stay on Hyperliquid, also while this page is not connected. You can always close and
+            cancel them at <a href="https://app.hyperliquid.xyz/trade" target="_blank" rel="noopener">app.hyperliquid.xyz</a>.
+          </p>
 
           <div id="holdings" hidden>
             <p id="balance"></p>

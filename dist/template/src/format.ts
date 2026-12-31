@@ -20,3 +20,15 @@ const compactUsd = new Intl.NumberFormat('en-US', { style: 'currency', currency:
 export const formatUsd = (value: number) => Number.isFinite(value) ? compactUsd.format(value) : '-';
 
 export const direction = (change: number) => change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
+
+/**
+ * A size or price as typed: digits, with at most one point or comma before the decimals. Throws the reason if it can be
+ * read two ways or is anything else, because a guess could be an order of 1,000 times the size.
+ */
+export function readNumber(typed: string): number {
+  const text = typed.trim();
+  // Nobody groups thousands after a leading 0.
+  if (/^[1-9]\d{0,2},\d{3}$/.test(text)) throw new Error(`"${text}" can mean ${text.replace(',', '.')} or ${text.replace(',', '')}. Type one of these two.`);
+  if (!/^(\d+[.,]?\d*|[.,]\d+)?$/.test(text)) throw new Error(`"${text}" is not a plain number. Type only digits and one decimal point, such as 1234.5.`);
+  return Number(text.replace(',', '.'));
+}

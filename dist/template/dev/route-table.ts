@@ -114,7 +114,10 @@ function withVisitor(request, url) {
     if (value) headers.set(name, value);
     else headers.delete(name);
   }
-  return new Request(request, { headers });
+  if (!request.cf) return new Request(request, { headers });
+  // The key for the log is ours. request-log.ts has kept it, and nothing of the app gets the request from before.
+  const { flowstackLog, ...cf } = request.cf;
+  return new Request(request, { headers, cf });
 }
 `;
 

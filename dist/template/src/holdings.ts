@@ -45,11 +45,11 @@ export class HoldingsReader {
   /** Since when no answer was good enough to order. */
   private waitingSince?: number;
 
-  /** `asOf` is the moment that the answer shows, in this device's `performance.now()`. */
-  read(address: string) {
+  /** `asOf` is the moment that the answer shows, in this device's `performance.now()`. An answer from before `since` is asked for anew. */
+  read(address: string, since = 0) {
     const startedAt = performance.now();
     const pause = startedAt - (this.waitingSince ?? startedAt) > LONG ? SELDOM : MOMENT;
-    if (!this.last || this.last.address !== address || startedAt - this.last.startedAt >= pause) {
+    if (!this.last || this.last.address !== address || this.last.startedAt < since || startedAt - this.last.startedAt >= pause) {
       this.last = { address, startedAt, answer: this.ask(address) };
     }
     return this.last.answer;

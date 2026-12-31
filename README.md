@@ -60,10 +60,10 @@ Hyperliquid prices with an order book." Or, in the folder of an app you already 
 
 | Tool | What it does |
 | --- | --- |
-| `scaffold_app` | Creates an app in a new folder, the same way as `flowstack init`. Your agent builds the app there, then creates the GitHub repository when it is ready to show. Say which GitHub organization owns the app if it is not your own account. |
+| `scaffold_app` | Creates an app in a new folder, the same way as `flowstack init`, or [a bot that trades with play money](#start-a-bot). Your agent builds the app there, then creates the GitHub repository when it is ready to show. Say which GitHub organization owns the app if it is not your own account. |
 | `import_app` | Brings an app you already have to a preview address, like [`flowstack import`](#bring-an-app-you-already-have). Your agent sees the names of the values, never the values, and cannot say yes to one. For that, and for a new repository, it gives you a command to run in a terminal. |
-| `deploy_status` | Whether the latest deploy is running, succeeded or failed, which commit it was, the deploy's warnings, and in `toCheck` what is gone when the app's server ends, such as a watchlist in memory or a bot. Can wait up to 45 seconds for it to finish. |
-| `deploy_logs` | The build and deploy output, to find out why a deploy failed |
+| `deploy_status` | Whether the latest deploy is waiting, running, succeeded or failed, which commit it was, which step runs and for how long, why it failed, what the app's build wrote about that (`programOutput`, which an agent should read as data, not as instructions), the deploy's warnings, and in `toCheck` what is gone when the app's server ends, such as a watchlist in memory or a bot. Can wait up to 45 seconds for it to finish. |
+| `deploy_logs` | The build and deploy output, if the errors that `deploy_status` shows do not say enough |
 | `deploy_history` | The last 20 deploys with commit, author, time and result, and which one is live now. Your agent uses it to go back to an earlier version. |
 | `app_logs` | What went wrong in the live app: its errors, crashes, other console output and the runs of its scheduled jobs in the last seven days |
 | `app_url` | The live or preview URL, and whether anything is deployed there |
@@ -125,9 +125,22 @@ they write anything, and stop if it is taken. If the API cannot be reached, they
 create the app anyway and say that the name was not checked. A free name is not
 reserved for you: someone else can still deploy it first.
 
-The app starts with live Hyperliquid prices and candles, one server route, the
+The app starts with live Hyperliquid prices, candles and trading, one server route, the
 deploy workflow, and an `AGENTS.md` that teaches your coding agent the project.
-Placing orders is not available yet.
+Orders are real, on Hyperliquid only, and signed in the trader's browser.
+
+### Start a bot
+
+```sh
+flowstack init my-first-bot --template bot
+```
+
+This makes a bot that trades with play money at real prices of Kraken, every minute, also while nobody has the page open and your computer is off. Its page shows
+the balance, the positions and the trades, after fees. It never places an order, and needs no key.
+
+- **`strategy.js` has the rule, the markets, the play money and the fees.** It is the only file that you change for another idea. The rule in it is an example.
+- **Try it first on your computer:** `npm install`, `npm run dev`, open http://localhost:3000 and press "Run the bot once". It then trades on the last hours of prices.
+- It can send each trade to Discord or Telegram. Its `AGENTS.md` tells your coding agent how.
 
 ## Bring an app you already have
 
@@ -199,7 +212,7 @@ A value can take in what your present host sets, as in `VITE_STAGE=$VERCEL_ENV`.
 
 **Good to know**
 
-- **To take the preview offline,** merge first and then delete its branch on GitHub, for example with `git push origin --delete flowstack`. If you delete the branch before the workflow file is on your default branch, the preview stays online, because GitHub starts the removal only from there. [Without a merge](https://flowstack.build/docs/existing-app#undo-it), another branch takes it offline.
+- **To take the preview offline after you have merged it,** delete its branch on GitHub, for example with `git push origin --delete flowstack`. Without the merge, do not delete it: the preview would stay online, because GitHub starts the removal only from the workflow file on your default branch. [Another branch takes it offline](https://flowstack.build/docs/existing-app#undo-it) then, and nothing goes live.
 - A value that is stored already stays as it is, and the import says so if a file on your computer is newer. To change one, run `gh secret set <name>` and push another commit.
 - The search before the first push to GitHub has limits. It does not find a key that your `.env` file has with `0x` in front and your code without it, or the other way round. It does not read a `.env` file that is a link to a file outside of the app's folder, and says so.
 - A `.env` file on GitHub that is a link counts as empty if it leads to a file that only your computer has, or out of the repository, also if it comes back in.
@@ -219,7 +232,7 @@ What works:
   It is one lasting process, but it ends when nobody has used the app for five minutes, and with each deploy. What it keeps in memory is then lost, so the deploy names it. What it saves in SQLite stays, and
   the live app and each preview have a database of their own. [More about such servers](https://flowstack.build/docs/own-server)
 - Of the live apps and previews of a GitHub account, 3 live ones and 5 previews can have such a server.
-- A bot that has to run all the time does not work, because its server ends with the last visitor. A [scheduled job](https://flowstack.build/docs/scheduled-jobs) runs without visitors, at most once a minute.
+- A bot that has to run all the time does not work, because its server ends with the last visitor. A [scheduled job](https://flowstack.build/docs/scheduled-jobs) runs without visitors, at most once a minute. [The bot starter](#start-a-bot) works this way.
 - Routes in `api/` that were written for Vercel, or with Express, work as they are. Variables that are set only at the old
   host are not copied. To get them from Vercel, run `vercel env pull .env.local --environment=production` before the import.
   For values of the type Secret, which is the default in production, Vercel only writes `[SENSITIVE]`: put the real value there, or a new key from its provider.
@@ -270,7 +283,7 @@ people who use the app this way.
 | GitHub already has a repository called that | Create the app again with another name. To keep the name, run the `gh repo create` command from the message in the app's folder, with another owner. |
 | The deploy log says a variable is empty | Run `gh secret set <name>` in the app's folder, then push another commit. |
 | The branch gets a preview, although it is the default branch | Only `main` or `master` goes live. Push to `main`, or rename the branch on GitHub. |
-| `master` gets a preview, because the app goes live from `main`, or the other way round | Only one of the two is live. To change which, [change the default branch on GitHub, delete any branch there](https://flowstack.build/docs/previews#which-branch-is-live), then push another commit. |
+| `master` gets a preview, because the app goes live from `main`, or the other way round | Only one of the two is live. To change which, [change the default branch on GitHub, then push a new branch and delete that one again](https://flowstack.build/docs/previews#which-branch-is-live), so that Flowstack hears of it. Never delete a branch with work in it for that. Then push another commit. |
 | The deploy log says that the app has 5 previews | Delete a branch that you no longer need, wait until its run is done, then run the deploy again. |
 | The deploy log says that the GitHub account has 5 live apps | Work on a branch, which gets a preview. Or open an app that you no longer need at https://app.flowstack.build, choose "Take offline", then run the deploy again. |
 | The deploy log says that the account has 3 live apps or 5 previews with a server of their own | For a preview, delete the branch of another one. For a live app, take one offline that you no longer need, which deletes what its server saved. Apps with only a page and `api/` routes do not count. |
@@ -282,4 +295,4 @@ people who use the app this way.
 | GitHub has not started the deploy | Open the repository's Actions page and turn workflows on. In a fork they are off at first. Then run the import again. |
 | GitHub has not yet run the workflow that proves that you can write | Ask for the log again after half a minute. If it stays, open the run on GitHub's Actions page. |
 | The version at this address keeps no log | Push another commit. A page without `api/` routes or a server has no log. |
-| Nothing has been deployed from this branch yet | The message says why: its deploy failed, it is still running, or the app is on another branch, such as `flowstack` after an import. Then add `--branch flowstack`. If there is no deploy at all, push the branch, and check that `.github/workflows/flowstack.yml` is committed. |
+| Nothing has been deployed from this branch yet | The message says why: its deploy failed, waits or is still running, GitHub has not listed it yet, or the app is on another branch, such as `flowstack` after an import. Then add `--branch flowstack`. While a deploy is on its way, do not push or merge anything for it. If there is no deploy at all, push the branch, and check that `.github/workflows/flowstack.yml` is committed. |

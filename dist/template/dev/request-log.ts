@@ -25,13 +25,17 @@ export function hideValues(env: Record<string, unknown>): (text: string) => stri
   });
   // A short one can be a part of a long one, whose rest would stay.
   secrets.sort((a, b) => b[1].length - a[1].length);
+  // A name can be the value of another variable, or its own.
+  const label = (name: string) => secrets.some(([, secret]) => name.includes(secret)) ? '[hidden]' : '[hidden: ' + name + ']';
   const QUOTED = '(?:\'(?:\\\\.|[^\\\\\'])*\'?|\\\\"(?:(?!\\\\").)*(?:\\\\")?|"(?:\\\\.|[^\\\\"])*"?)';
   // Headers as an object, a list, a Map or JSON shows them, and as they are sent.
   const QUOTED_HEADER = new RegExp('(\\b(?:authorization|cookie)\\\\?["\']?\\s{0,20}(?::|=>|,)\\s{0,20})(\\[\\s{0,20}(?:' + QUOTED + '[,\\s]{0,20})*|' + QUOTED + ')', 'gis');
   const SENT_HEADER = /\b(authorization ?: ?(?:[\w-]{1,20} )?(?=[^\s'"]{16})|cookie ?: ?(?=[^\s'"=;]{1,200}=))[^\r\n'"]+/gi;
   return text => {
-    for (const [name, secret] of secrets) text = text.replaceAll(secret, () => '[hidden: ' + name + ']');
-    return text.replace(/\b([Bb]earer|Basic) +[\w.~+\/=-]{16,}/g, '$1 [hidden]')
+    // Between two texts stands the name of what was there, in which nothing is searched.
+    let parts = [text];
+    for (const [name, secret] of secrets) parts = parts.flatMap((part, i) => i % 2 ? part : part.split(secret).flatMap((rest, j) => j ? [name, rest] : rest));
+    return parts.map((part, i) => i % 2 ? label(part) : part).join('').replace(/\b([Bb]earer|Basic) +[\w.~+\/=-]{16,}/g, '$1 [hidden]')
       .replace(QUOTED_HEADER, (_, start: string, value: string) => start + (value[0] === '[' ? '[ ' : '') + "'[hidden]'" + (value[0] === '[' ? ' ' : ''))
       .replace(SENT_HEADER, '$1[hidden]');
   };
@@ -56,6 +60,10 @@ const TIME_ALONE = 29000;
 const LAST_MOMENT = 1000;
 export const ANSWER_SECONDS = 100;
 const requests = new AsyncLocalStorage();
+/** The key of each request, by its log. Not in the log itself, which other modules hold. */
+const keys = new WeakMap();
+/** The key of the request that runs now. Only the Worker in front knows it too, so it marks what our own code answers. */
+export const answerKey = () => keys.get(requests.getStore());
 const newLog = request => ({ request, lines: [], count: 0, left: 0, asked: 0 });
 // WebSockets and streams log outside of their request, and so do files while they load. The next request sends those lines.
 let outside = newLog('Outside of a request');
@@ -223,7 +231,8 @@ async function send(log, env) {
     entry = takeEntry(log, env);
     if (!log.isFull) return await post(entry, env);
   } catch (error) {
-    if (!isLimit(error)) return void unsent++;
+    // What a request starts in a server that goes on, such as a bot, logs as a part of it for days.
+    if (!isLimit(error)) return void (log.goesOn && entry ? keepForLater(entry) : unsent++);
     noteLimit(log);
     log.lines.unshift(...entry.lines);
     log.left += entry.left;
@@ -234,11 +243,12 @@ async function send(log, env) {
   else postponed = entry;
 }
 
-/** Gives the lines to the Worker in front of this one, which sends them. Only that one can set a key in cf, and it takes the header out. */
-function sendWithAnswer(response, log, { cf }, env) {
-  if (!cf?.flowstackLog || response.webSocket) return response;
+/** Gives the lines to the Worker in front of this one, which sends them. Only that one can set a key, and it takes the header out. */
+function sendWithAnswer(response, log, env) {
+  const key = keys.get(log);
+  if (!key || response.webSocket) return response;
   // Escaped, a character can take nine, and headers have a limit.
-  const value = orElse(() => cf.flowstackLog + ' ' + encodeURIComponent(JSON.stringify({ ...takeEntry(log, env, 6000), unsent: 0 })), '');
+  const value = orElse(() => key + ' ' + encodeURIComponent(JSON.stringify({ ...takeEntry(log, env, 6000), unsent: 0 })), '');
   if (!value) return response;
   const answer = new Response(response.body, response);
   answer.headers.set('x-flowstack-log', value);
@@ -246,18 +256,46 @@ function sendWithAnswer(response, log, { cf }, env) {
 }
 
 // A server that goes on between requests logs there too. It has nobody else to send it.
+const RETRY = 30000;
 let outsideEnv;
 let outsideTimer;
 export function logOutside(env) {
   outsideEnv = env;
   outsideTimer = undefined;
 }
+/**
+ * The app has used up its share of this minute, or nobody can reach the log. As in a request, up to MAX_LINES stay for another try, KEPT_FOR_ERRORS of them only for errors,
+ * so that the reason is still there after hours of other lines. Of each kind, the oldest stay. The others are counted.
+ */
+function keepForLater(entry) {
+  const lines = [...entry.lines, ...outside.lines].sort((a, b) => a.at - b.at);
+  const errorsFirst = [...lines].sort((a, b) => (b.level === 'error') - (a.level === 'error'));
+  const kept = new Set(errorsFirst.filter(({ level }, i) => i < (level === 'error' ? MAX_LINES : MAX_LINES - KEPT_FOR_ERRORS)));
+  outside.lines = lines.filter(line => kept.has(line));
+  outside.count = outside.lines.length;
+  outside.left += entry.left + lines.length - outside.lines.length;
+  // The log refuses an entry whose lines are all empty. A try without a line would never end the wait for it.
+  if (!outside.lines.length) return;
+  // Another entry that fails meanwhile must not put off the next try.
+  if (outside.isWaiting) return;
+  outside.isWaiting = true;
+  clearTimeout(outsideTimer);
+  outsideTimer = setTimeout(sendOutside, RETRY);
+}
 export async function sendOutside() {
+  clearTimeout(outsideTimer);
   outsideTimer = undefined;
   if (!outsideEnv?._LOG || !outside.lines.length) return;
   const log = outside;
   outside = newLog(log.request);
-  await send(log, outsideEnv);
+  let entry;
+  try {
+    entry = takeEntry(log, outsideEnv);
+    await post(entry, outsideEnv);
+  } catch {
+    if (entry) keepForLater(entry);
+    else unsent++;
+  }
 }
 
 /** The last error that the app logged during this request, and the first one. */
@@ -334,10 +372,17 @@ async function finishWork(log, { signal }, answered) {
   clearTimeout(timer);
 }
 
+/** Tells the runtime of an app's own server of each request, before anything answers it. */
+let noteRequest;
+export const noteEachRequest = note => { noteRequest = note; };
+
 /** Runs answer(), and keeps what is logged meanwhile and afterwards. The path is logged, but no query, header or body. */
 export function withLog(request, { pathname }, env, ctx, answer) {
+  noteRequest?.(request);
   const isJob = request.headers.get('user-agent') === 'flowstack-cron/1.0';
   const log = newLog(request.method + ' ' + pathname + (isJob ? ' (scheduled job)' : ''));
+  // The app gets a request without it: see withVisitor() in route-table.ts.
+  keys.set(log, request.cf?.flowstackLog);
   if (!env?._LOG) return requests.run(Object.assign(log, { isOff: true }), answer);
   const waitUntil = ctx.waitUntil.bind(ctx);
   // An app's own server is one lasting process with a state, which no visitor ends, so its work needs neither more time nor an end.
@@ -368,8 +413,8 @@ export function withLog(request, { pathname }, env, ctx, answer) {
         waitUntil(watched);
       };
       Object.defineProperty(ctx, 'waitUntil', { value: later, configurable: true, writable: true });
-      if (outside.lines.length) {
-        waitUntil(send(outside, env));
+      if (outside.lines.length && !outside.isWaiting) {
+        waitUntil(outsideEnv ? sendOutside() : send(outside, env));
         outside = newLog(outside.request);
       }
       if (postponed) {
@@ -381,7 +426,7 @@ export function withLog(request, { pathname }, env, ctx, answer) {
       const response = await answer();
       log.status = response.status;
       if (response.status >= 500 && !log.hasError) note('error', [log.request + ' answered with HTTP ' + response.status + ', and logged no error.']);
-      const logged = log.isFull ? sendWithAnswer(response, log, request, env) : response;
+      const logged = log.isFull ? sendWithAnswer(response, log, env) : response;
       return log.ending ? follow(logged, request) : { response: logged };
     } finally {
       log.isDone = true;

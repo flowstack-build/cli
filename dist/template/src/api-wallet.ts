@@ -24,9 +24,7 @@ export function readApiWallet(account: string, privateKey: string): ApiWallet {
   if (/^0x[0-9a-z]{16,}$/.test(key!)) keys.add(key!.slice(2));
   if (!/^0x[0-9a-f]{40}$/.test(accountText!)) throw new Error('The account address must be 0x and 40 characters.');
   if (!/^0x[0-9a-f]{64}$/.test(key!)) throw new Error('The API wallet private key must be 0x and 64 characters.');
-  const address = addressOf(key!);
-  if (address === accountText) throw new Error(MAIN_WALLET_KEY);
-  return { account: accountText as `0x${string}`, address, privateKey: key! };
+  return { account: accountText as `0x${string}`, address: addressOf(key!), privateKey: key! };
 }
 
 /** The address that a private key signs for: the end of the hash of its public key. */

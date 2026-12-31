@@ -12,22 +12,30 @@ export class CandleChart {
   private last?: Candle;
 
   constructor(container: HTMLElement) {
-    const [up, down, line] = [token('--up'), token('--down'), token('--line')];
     this.chart = createChart(container, {
       autoSize: true,
-      layout: { background: { color: 'transparent' }, textColor: token('--muted'), fontFamily: token('--font') },
-      grid: { vertLines: { color: line }, horzLines: { color: line } },
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.08, bottom: 0.22 } },
       localization: { timeFormatter: (time: UTCTimestamp) => `${new Date(time * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC` },
       timeScale: { borderVisible: false, timeVisible: true, rightOffset: 4 },
     });
-    this.candles = this.chart.addSeries(CandlestickSeries, {
-      upColor: up, wickUpColor: up, downColor: down, wickDownColor: down, borderVisible: false,
-    });
+    this.candles = this.chart.addSeries(CandlestickSeries, { borderVisible: false });
     this.volume = this.chart.addSeries(HistogramSeries, {
-      priceScaleId: 'volume', priceFormat: { type: 'volume' }, color: token('--volume'), lastValueVisible: false, priceLineVisible: false,
+      priceScaleId: 'volume', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
     });
     this.volume.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+    this.paint();
+    // Safari can start this code before the stylesheet is there, and then the colors are empty.
+    if (document.readyState !== 'complete') addEventListener('load', () => this.paint());
+  }
+
+  private paint() {
+    const [up, down, line] = [token('--up'), token('--down'), token('--line')];
+    this.chart.applyOptions({
+      layout: { background: { color: 'transparent' }, textColor: token('--muted'), fontFamily: token('--font') },
+      grid: { vertLines: { color: line }, horzLines: { color: line } },
+    });
+    this.candles.applyOptions({ upColor: up, wickUpColor: up, downColor: down, wickDownColor: down });
+    this.volume.applyOptions({ color: token('--volume') });
   }
 
   /** Replaces everything on the chart, for a new market or interval. */

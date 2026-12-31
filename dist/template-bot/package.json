@@ -1,0 +1,19 @@
+{
+  "name": "flowstack-starter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch --env-file-if-exists=.env server.js",
+    "test": "node --test",
+    "test-alert": "node --env-file-if-exists=.env -e \"import('./alerts.js').then(({ send }) => send('Test of the alerts'))\""
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.0.0",
+    "express": "^5.0.0"
+  }
+}

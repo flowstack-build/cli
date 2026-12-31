@@ -5,48 +5,98 @@ import { loadSigningClient, TRADING_SERVER, type CreateSigningClient, type Excha
 import { getTradeToken, refuseTradeToken } from './trade-token';
 
 const CONNECT_TIMEOUT = 30_000;
+/** This page looks at the clock every second, so a longer gap means that the device slept. */
+const SLEPT_AFTER = 10_000;
+/** After a shorter gap the connection goes on, but the client still has the prices from before. */
+const PAUSED_AFTER = 3_000;
+/** The trading server sends prices about every second. The client itself notices a dead connection only after half a minute. */
+const SILENT_AFTER = 10_000;
 
-export type AccountStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+/** `waking`: the device slept, and everything is read again. The store of `exchange` is empty until then. */
+export type AccountStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'waking';
 
 /** Why nobody can trade on this page, or undefined if they can. */
 export function tradingUnavailable(): string | undefined {
-  if (!loadSigningClient) return 'Trading is not available yet. Flowstack is waiting for the client that signs orders.';
   if (!location.hostname.endsWith('.flowstack.build')) return 'Trading only works at the app\'s flowstack.build address. Push a branch and open its preview.';
 }
 
 /** Never create a second one: use `account` in src/trading.ts. */
 export class TradingAccount {
-  status: AccountStatus = 'disconnected';
-  /** Set while connected or reconnecting. After a reconnect the data in its store may be old: check `status`. */
+  /** Set while connected, reconnecting or waking. The data in its store may be old: check `isUpToDate`. After a sleep it is another object. */
   exchange?: Exchange;
+  /** Whether the server has sent all positions and open orders on this connection, and none of its messages is missing. */
+  isUpToDate = false;
+  /** True after an order or cancel that could not get out, until the next one is answered. Orders have a connection of their own. */
+  cannotSend = false;
   /** The address of the account that `exchange` trades. */
   address?: string;
+  /** Whether the last `connect` failed because Hyperliquid does not know this key as an API wallet of this account. */
+  isKeyRefused = false;
+  private lastStatus: AccountStatus = 'disconnected';
+  private wallet?: ApiWallet;
   private client?: ReturnType<CreateSigningClient>;
   private attempt = 0;
-  /** The prices in the store at the last reconnect. */
-  private oldPrices?: readonly unknown[];
+  private lookedAt = Date.now();
+  /** The version of the client's prices at the end of the last gap. */
+  private oldPrices?: number;
+  private heard = { version: NaN, at: 0 };
 
   /** `onChange` runs after every change to the status, orders, positions or balance. `problem` is a reason to show, or empty once it is over. */
-  constructor(private onChange: (problem?: string) => void) {}
+  constructor(private onChange: (problem?: string) => void) { setInterval(() => this.checkAwake(), 1_000); }
+
+  /** Read it right before an order: the first click after a sleep can come before any timer. */
+  get status(): AccountStatus {
+    this.checkAwake();
+    return this.lastStatus;
+  }
+
+  /** Whether the client has no new price yet since a gap. It would make the limit of a market order from the old one. */
+  get hasOldPrices(): boolean {
+    this.checkAwake();
+    return !!this.exchange && this.exchange.store.getTickersVersion() === this.oldPrices;
+  }
+
+  /** Whether nothing has come from the trading server for 10 seconds, so that positions and orders on this page may be old. */
+  get isSilent(): boolean { return !!this.exchange && performance.now() - this.heard.at > SILENT_AFTER; }
+
+  /**
+   * After a sleep the old connection can stay open and silent for half a minute, with old positions and an old price for market
+   * orders. So this starts a new one, and until that has everything the account is `waking`.
+   */
+  checkAwake() {
+    const gap = Math.abs(Date.now() - this.lookedAt);
+    this.lookedAt = Date.now();
+    const version = this.exchange?.store.getTickersVersion() ?? NaN;
+    if (!Object.is(version, this.heard.version)) this.heard = { version, at: performance.now() };
+    // After a sleep there is a new client, without old prices.
+    if (gap > PAUSED_AFTER) this.oldPrices = gap > SLEPT_AFTER ? undefined : this.exchange?.store.getTickersVersion();
+    if (gap <= SLEPT_AFTER || !this.wallet) return;
+    if (!this.exchange) return this.disconnect('This device was asleep before the account had opened. Nothing was traded. Connect again.');
+    this.attempt++;
+    this.client?.close();
+    this.isUpToDate = this.cannotSend = false;
+    this.setStatus('waking');
+    void this.open(this.wallet, true);
+  }
 
   /** Resolves with whether the account is now connected. If not, `onChange` got the reason. */
   async connect(wallet: ApiWallet): Promise<boolean> {
     this.disconnect();
+    this.wallet = wallet;
+    this.setStatus('connecting');
+    return this.open(wallet);
+  }
+
+  /** `isAgain`: this account was open before, so its key is right, and it may wait for a connection as long as it takes. */
+  private async open(wallet: ApiWallet, isAgain = false): Promise<boolean> {
     // False once the trader disconnects or connects again, so that an old attempt changes nothing.
     const attempt = this.attempt;
     const isCurrent = () => attempt === this.attempt;
-    this.setStatus('connecting');
     let token = '';
     let clientProblem = '';
     try {
-      const [createSigningClient, { role, owner }] = await Promise.all([withTimeout(loadSigningClient!(), clientStalled), fetchRole(wallet.address), getTradeToken()]);
+      const [createSigningClient] = await Promise.all([withTimeout(loadSigningClient(), clientStalled), isAgain || checkKey(wallet), isAgain || getTradeToken()]);
       if (!isCurrent()) return false;
-      if (role === 'user') throw new Error(MAIN_WALLET_KEY);
-      // Orders go to the account behind the key, whatever address was typed.
-      if (owner !== wallet.account) {
-        throw new Error(owner ? 'This key belongs to an API wallet of a different account. Enter the address of the account that created it.'
-          : 'Hyperliquid does not know an API wallet with this key. The key may be wrong or expired, or it may be the key of a main wallet, which you must never type into an app.');
-      }
       const client = this.client = createSigningClient({
         url: TRADING_SERVER,
         getToken: async () => {
@@ -60,9 +110,8 @@ export class TradingAccount {
           const reason = problem ? safeMessage(problem.message) : '';
           // The next connection gets a new token.
           if (isRefused) return this.disconnect(`${reason}. Connect again to retry.`);
-          if (this.status === 'connecting') return reason ? this.onChange(clientProblem = reason) : undefined;
-          this.oldPrices = connected ? this.exchange?.store.tickers : undefined;
-          if (!connected) this.setStatus('reconnecting', `Lost the connection to the trading server. Orders and positions below may be old. ${reason}`.trim());
+          if (this.lastStatus === 'connecting') return reason ? this.onChange(clientProblem = reason) : undefined;
+          if (!connected) this.setStatus(this.lastStatus === 'waking' ? 'waking' : 'reconnecting', `Lost the connection to the trading server. Orders and positions below may be old. ${reason}`.trim());
         },
         onSignIssue: ({ reason }) => {
           if (isCurrent()) this.onChange(reason.endsWith('_slow') ? 'This device is slow to sign. Orders may take longer.' : `This page could not sign a request from the trading server (${reason}).`);
@@ -72,54 +121,64 @@ export class TradingAccount {
       const { exchange, ready } = await withTimeout(client.addAccount({
         accountName: 'hyperliquid',
         exchangeName: 'hyperliquid',
-        options: { key: wallet.address, applicationId: wallet.account, secret: wallet.privateKey },
+        options: { accountId: wallet.account, key: wallet.address, applicationId: wallet.account, secret: wallet.privateKey },
+        onCurrent: current => {
+          if (!isCurrent()) return;
+          this.isUpToDate = current;
+          if (current && this.lastStatus === 'reconnecting') this.setStatus('connected');
+          else this.onChange();
+        },
       }), clientStalled);
       exchange.on('error', (message, details) => {
         if (!isCurrent()) return;
         if (details?.initRefused) this.disconnect(message);
         else if (!details?.classified?.outcome) this.onChange(clientProblem = safeMessage(message));
       });
-      await withTimeout(ready, () => new Error(`The trading server did not open the account within 30 seconds. Nothing was traded. ${clientProblem ? `Last error: ${clientProblem}` : 'Try again.'}`));
+      if (isAgain) await ready;
+      else await withTimeout(ready, () => new Error(`The trading server did not open the account within 30 seconds. Nothing was traded. ${clientProblem ? `Last error: ${clientProblem}` : 'Try again.'}`));
       if (!isCurrent()) return false;
       this.exchange = exchange;
       this.address = wallet.account;
-      exchange.store.subscribe(() => {
-        if (!isCurrent()) return;
-        if (this.status !== 'reconnecting' || !this.hasNewData()) return this.onChange();
-        this.setStatus('connected');
-      });
+      exchange.store.subscribe(() => { if (isCurrent()) this.onChange(); });
       this.setStatus('connected');
       return true;
     } catch (error) {
       if (!isCurrent()) return false;
       this.disconnect(safeMessage(error));
+      this.isKeyRefused = error instanceof KeyRefused;
       return false;
     }
-  }
-
-  /**
-   * Whether the server has sent the whole account again since the last reconnect. It does that before anything else,
-   * and only the server changes prices. Orders also change by what the trader does, and an empty list never changes.
-   */
-  private hasNewData() {
-    const { tickers, loaded } = this.exchange!.store;
-    return !!this.oldPrices && tickers !== this.oldPrices && loaded.orders && loaded.positions && loaded.balance;
   }
 
   disconnect(problem?: string) {
     this.attempt++;
     this.client?.close();
-    this.client = this.exchange = this.address = undefined;
+    this.client = this.exchange = this.address = this.wallet = undefined;
+    this.isUpToDate = this.cannotSend = this.isKeyRefused = false;
     this.setStatus('disconnected', problem && safeMessage(problem));
   }
 
   private setStatus(status: AccountStatus, problem?: string) {
-    this.status = status;
+    this.lastStatus = status;
     this.onChange(status === 'connected' ? '' : problem);
   }
 }
 
-const clientStalled = () => new Error('The code that signs orders did not load within 30 seconds. Nothing was traded. Check your connection and try again.');
+class KeyRefused extends Error {}
+
+/** Throws unless Hyperliquid knows the key as an API wallet of this account. */
+async function checkKey({ account, address }: ApiWallet) {
+  const { role, owner } = await fetchRole(address);
+  if (role === 'user') throw new KeyRefused(MAIN_WALLET_KEY);
+  if (owner && account === address) throw new KeyRefused('That is the address of the API wallet itself. Enter the address of your main account, which created it.');
+  // Orders go to the account behind the key, whatever address was typed.
+  if (owner !== account) {
+    throw new KeyRefused(owner ? 'This key belongs to an API wallet of a different account. Enter the address of the account that created it.'
+      : 'Hyperliquid does not know an API wallet with this key. The key may be wrong or expired, or it may be the key of a main wallet, which you must never type into an app.');
+  }
+}
+
+const clientStalled = () => new Error('The code that signs orders did not load within 30 seconds. Nothing was traded. Try again: what has loaded so far is kept.');
 
 function withTimeout<T>(promise: Promise<T>, reason: () => unknown): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
