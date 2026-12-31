@@ -65,6 +65,9 @@ export function readState() {
     trades: db.prepare(`SELECT * ${ofMarkets} ORDER BY time DESC, id DESC LIMIT 100`).all(...MARKETS),
     totals: db.prepare(`SELECT COUNT(*) AS trades, TOTAL(fee) AS fees ${ofMarkets}`).get(...MARKETS),
     missed: db.prepare('SELECT * FROM missed ORDER BY start DESC LIMIT 20').all(),
-    alerts: { service: alertService, waiting: db.prepare('SELECT COUNT(*) AS count FROM trades WHERE alert_after IS NOT NULL AND alert_sent IS NULL').get().count },
+    alerts: {
+      service: alertService,
+      ...db.prepare('SELECT COUNT(*) AS waiting, COUNT(CASE WHEN alert_after = 1 THEN 1 END) AS failed FROM trades WHERE alert_after IS NOT NULL AND alert_sent IS NULL').get(),
+    },
   };
 }

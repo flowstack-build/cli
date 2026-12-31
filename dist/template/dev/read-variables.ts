@@ -58,8 +58,33 @@ function hasDefault(code: string, name: string, after: string): boolean {
   return placeholder ? new RegExp(`[=!]==? ${placeholder}`).test(code) : DEFAULT.test(after);
 }
 
+/** What comes after String(value || "").trim(), and where that begins, with the names of the calls. A value alone is itself. */
+function readText(code: string, start: number, end: number): { from: number; to: number; calls: string[] } {
+  let [from, to] = [start, end + (/^ (?:\?\?|\|\|) ""/.exec(code.slice(end, end + 6))?.[0].length ?? 0)];
+  const calls: string[] = [];
+  for (;;) {
+    const call = /^\??\.(\w+)\(/.exec(code.slice(to, to + 100));
+    const opening = /(?:(?<![\w$.])String)?\($/.exec(code.slice(Math.max(0, from - 10), from))?.[0];
+    if (call) { calls.push(call[1]!); to = findClosing(code, to + call[0].length - 1) + 1; }
+    else if (code[to] === ')' && opening && !/[\w$]/.test(opening === '(' ? code[from - 2] ?? '' : '')) { from -= opening.length; to++; }
+    else return { from, to, calls };
+  }
+}
+
+/** The start of ["on", "yes"].includes(value), and of a pattern's test, of which `blankTexts` makes a word. */
+const ASKS_WHICH = /(?:\]\.includes|(?<![\w$.])_\w*\.test)\($/;
+/** Whether code only looks which of its own words a value is, as in ["on", "yes"].includes(value) or /^on$/.test(value). Not a list that it makes from the value: without an origin or an admin in it, an app can refuse everybody. */
+function isChecked(code: string, start: number, end: number): boolean {
+  const { from, to, calls } = readText(code, start, end);
+  const asks = ASKS_WHICH.exec(code.slice(Math.max(0, from - 200), from))?.[0];
+  if (asks ? code[to] !== ')' : !calls.length || !IS_SETTING.test(code.slice(to, to + 20))) return false;
+  const condition = findCondition(code, asks?.startsWith(']') ? code.lastIndexOf('[', from) : from - (asks?.length ?? 0));
+  return condition === undefined || !refusesWithout(code, condition);
+}
+
 /** Whether code works without the value at a place, because it has another one, or only asks whether there is one. */
 function isOptionalAt(code: string, start: number, end: number): boolean {
+  if (isChecked(code, start, end)) return true;
   const before = code.slice(Math.max(0, start - 100), start);
   const isConverted = /(?<![\w$.])(?:Number|parseInt|parseFloat|String)\($/.test(before);
   const after = code.slice(end, end + 1_000).replace(/^\?\.\w+\([^()]*\)(?:\??\.\w+\([^()]*\))*/, '').replace(isConverted ? /^(?:, \d+)?\)/ : /(?!)/, '');
@@ -164,13 +189,19 @@ function findGuarded(code: string, value: string): [from: number, to: number][] 
   const found: [number, number][] = [];
   const has = new RegExp(`^(?:!!)?${value}${CHAIN}(?: !==? ${NOTHING})?$`);
   const lacks = new RegExp(`^(?:!${value}${CHAIN}|${value}${CHAIN} ===? ${NOTHING})$`);
-  const choice = new RegExp(`^${value}${CHAIN}( [!=]==? ${NOTHING})?(?: && [^?:;{}]*?)? \\? `);
+  const chosen = new RegExp(`^${value}${CHAIN}( [!=]==? ${NOTHING})?(?: && [^?:;{}]*?)? \\? `);
   const uses = [...code.matchAll(new RegExp(value, 'g'))];
   if (uses.length > MOST_USES) return found;
-  for (const { index } of uses) {
+  for (const { 0: use, index } of uses) {
     const opening = findCondition(code, index);
     if (opening === undefined) {
-      const [start, compared] = code.slice(index, index + 1_000).match(choice) ?? [];
+      // As in value === "live" || value === "mock" ? value : "auto", or /^\d+$/.test(value) ? Number(value) : 60, where all other values go the other way.
+      const isWord = `${value}${CHAIN} === "[^"]+"`;
+      const setting = new RegExp(`^${isWord}(?: \\|\\| ${isWord})* \\? `).exec(code.slice(index, index + 1_000))?.[0];
+      const { from, to } = readText(code, index, index + use.length);
+      const choice = setting ? index + setting.length : code.startsWith(') ? ', to) && ASKS_WHICH.test(code.slice(Math.max(0, from - 200), from)) ? to + 4 : undefined;
+      if (choice !== undefined) found.push([choice, findEnd(code, choice, ':')]);
+      const [start, compared] = code.slice(index, index + 1_000).match(chosen) ?? [];
       if (start === undefined) continue;
       const middle = findEnd(code, index + start.length, ':');
       if (code[middle] !== ':') continue;
@@ -291,17 +322,30 @@ export function readParameter({ parameters: [, parameter], body }: FunctionCode)
 const NOT_NEEDED = /^(?:TZ|LANG|DEBUG|VERBOSE|ANALYZE|BUNDLE_ANALYZE|(?:\w+_)?LOG_?(?:LEVEL|FORMAT))$|(?:^|_)(?:SENTRY_\w+|GA_(?:MEASUREMENT_|TRACKING_)?ID|TELEMETRY_\w+)$/;
 
 /** What the app's code needs and nothing sets: the names, and a sentence that also has the files. */
-export interface Missing { names: string[]; text: string; /** Those that only the build has to get, which copies them into the page. */ forPage?: string[] }
+export interface Missing {
+  names: string[];
+  text: string;
+  /** Those that only the build has to get, which copies them into the page. */
+  forPage?: string[];
+  /** The same sentence for some of the names, if another one has the others already. */
+  describe?: (names: string[]) => string;
+}
+
+/** The command-line tool finds the names by these words. */
+export const sayMissing = (who: string, names: string[]) => `${who}: reads ${names.join(', ')} from env or process.env, but nothing sets ${names.length > 1 ? 'them' : 'it'}.`;
 
 /** Names the variables that the app's files need and nothing sets. */
 export function missingVariables(reads: [file: string, read: Read][], variables: string[], isOfHost = (name: string) => /^(?:NODE_ENV|ASSETS|FLOWSTACK_LIVE)$/.test(name)): Missing | undefined {
-  const readers = new Set<string>();
-  const missing = new Set<string>();
+  const missing: [file: string, name: string][] = [];
   for (const [file, { name, earlier, isOptional }] of reads) {
     if (isOptional || NOT_NEEDED.test(name) || [name, ...earlier].some(each => variables.includes(each) || isOfHost(each))) continue;
-    readers.add(file);
-    missing.add(earlier[0] ?? name);
+    missing.push([file, earlier[0] ?? name]);
   }
-  if (!missing.size) return undefined;
-  return { names: [...missing], text: `${[...readers].slice(0, 5).join(', ')}${readers.size > 5 ? ` and ${readers.size - 5} more` : ''}: reads ${[...missing].join(', ')} from env or process.env, but nothing sets ${missing.size > 1 ? 'them' : 'it'}. Values from a .env file or another host are not copied.` };
+  if (!missing.length) return undefined;
+  const names = [...new Set(missing.map(([, name]) => name))];
+  const describe = (some: string[]) => {
+    const readers = [...new Set(missing.flatMap(([file, name]) => some.includes(name) ? [file] : []))];
+    return `${sayMissing(`${readers.slice(0, 5).join(', ')}${readers.length > 5 ? ` and ${readers.length - 5} more` : ''}`, some)} Values from a .env file or another host are not copied.`;
+  };
+  return { names, text: describe(names), describe };
 }

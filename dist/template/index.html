@@ -33,7 +33,7 @@
       <section class="market" aria-labelledby="coin">
         <div class="quote">
           <div>
-            <h2><span id="coin">&nbsp;</span> <a class="jump" href="#markets">All markets</a></h2>
+            <h2><span id="coin">&nbsp;</span> <a id="all-markets" class="jump" href="#markets">All markets</a> <a id="to-ticket" class="jump" href="#trade">Trade</a></h2>
             <p class="last-price"><span id="price">-</span> <span id="change" class="change"></span></p>
           </div>
           <div id="intervals" class="intervals" role="group" aria-label="Candle interval"></div>
@@ -54,24 +54,29 @@
         </dl>
 
         <section id="trade" class="trade" aria-labelledby="trade-title">
-          <h2 id="trade-title">Trade on Hyperliquid</h2>
+          <h2 id="trade-title">Trade on Hyperliquid <a id="other-coin" class="jump" href="#markets">Other coin</a></h2>
           <p id="trade-unavailable" hidden></p>
           <p id="account-status" class="account-status" role="status"></p>
 
           <form id="connect" autocomplete="off" hidden>
-            <p>You need a <a href="https://app.hyperliquid.xyz" target="_blank" rel="noopener">Hyperliquid</a> account with money in it.</p>
+            <p>
+              You need a <a href="https://app.hyperliquid.xyz" target="_blank" rel="noopener">Hyperliquid</a> account with money in it, and
+              an API wallet: a second key that can trade for your account but not withdraw. To make one, open
+              <a href="https://app.hyperliquid.xyz/API" target="_blank" rel="noopener">app.hyperliquid.xyz/API</a>, type a name, generate the
+              wallet, authorize it with your main wallet, and copy the private key, which is shown only once.
+            </p>
+            <p>
+              Your main wallet also has to approve a trading fee of 0.01% once, at tealstreet.io:
+              <a href="https://flowstack.build/docs/trading-account#what-the-fee-is-for" target="_blank" rel="noopener">what it is for</a>.
+              The link to approve it is below the order buttons after you connect. On a phone, make the API wallet and approve the fee in your
+              wallet app's browser, or do both on a computer.
+            </p>
             <label>Your account address <input name="account" placeholder="0x" required spellcheck="false"></label>
             <label>API wallet private key <input name="private-key" type="password" placeholder="0x" required autocomplete="off"></label>
             <label class="check"><input name="remember" type="checkbox"> Remember in this browser</label>
             <p>
-              Create an API wallet at <a href="https://app.hyperliquid.xyz/API" target="_blank" rel="noopener">app.hyperliquid.xyz/API</a>.
-              It can trade but not withdraw. Never enter your main wallet's private key. After you connect here, that wallet
-              also has to approve the trading fee once, at tealstreet.io. On a phone, open both links in your wallet app's
-              browser, or do these two steps on a computer.
-            </p>
-            <p>
-              The private key stays in this page, where the app uses it to sign orders. It is never sent to a server.
-              If you tick "Remember", this browser stores it unencrypted until you remove it here.
+              Never enter your main wallet's private key. The API wallet's key stays in this page, where the app uses it to sign
+              orders. It is never sent to a server. If you tick "Remember", this browser stores it unencrypted until you remove it here.
             </p>
             <button type="submit">Connect</button>
           </form>
@@ -80,9 +85,11 @@
 
           <form id="ticket" autocomplete="off" hidden>
             <label>Type <select name="type"><option value="market">Market</option><option value="limit">Limit</option></select></label>
-            <label>Size in coins <input name="size" inputmode="decimal"></label>
+            <label><span id="size-label">Size in coins</span> <input name="size" inputmode="decimal"></label>
             <label id="limit-price" hidden>Limit price <input name="price" inputmode="decimal"></label>
             <label class="check"><input name="reduce-only" type="checkbox"> Reduce only</label>
+            <p id="leverage"></p>
+            <p class="lower"><button id="set-1x" type="button" disabled>Set to 1x</button> An order then holds its whole value. This also counts for your open position and open orders in this coin.</p>
             <div class="sides">
               <button id="buy" type="button" disabled>Buy</button>
               <button id="sell" type="button" disabled>Sell</button>
@@ -90,11 +97,16 @@
             <p id="ticket-note"></p>
             <p>A market order can fill up to 5% away from the shown price, also when it closes a position.</p>
             <p>
-              Every order that fills costs a trading fee of 0.01% (1 basis point) of its value, whether it opens or closes a
-              position. Hyperliquid's own fee comes on top. Before your first order,
-              <a id="approve-fee" target="_blank" rel="noopener">approve the trading fee at tealstreet.io</a> once. Tealstreet
-              carries this app's orders to Hyperliquid, and its page asks for your main wallet: on a phone, open the link in your wallet app's browser, or do it on a computer. Until then, Hyperliquid
-              refuses orders from this app that open or grow a position. Closing works.
+              Tealstreet runs the service that passes your orders to Hyperliquid and keeps your positions and balance up to date. For
+              this it charges 0.01% of what fills: 10 cents for every $1,000, when you open and when you close, on top of Hyperliquid's
+              own fee. Hyperliquid refuses more than you approve.
+            </p>
+            <p>
+              Before your first order, your main wallet has to
+              <a id="approve-fee" target="_blank" rel="noopener">approve this fee at tealstreet.io</a> once. On a phone, open the link in
+              your wallet app's browser, or do it on a computer. If you decline, this fee is not charged and nothing happens to your money.
+              You cannot open positions in this app, but you can close them.
+              <a href="https://flowstack.build/docs/trading-account#what-the-fee-is-for" target="_blank" rel="noopener">More about the fee</a>
             </p>
           </form>
 

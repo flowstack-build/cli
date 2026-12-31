@@ -13,7 +13,14 @@ import path from 'node:path';
  * `load` is Cloudflare's own fetch, for requests that must stay as they are.
  */
 const globals = (keepsCaches: boolean, own?: string) => `
-export const load = globalThis.fetch;
+const plain = globalThis.fetch;
+let refusal;
+/** For a server that Cloudflare has replaced: from now on, no call leaves, whoever makes it. Those that are on their way go on. */
+export const refuseCalls = refused => { refusal = refused; };
+/** Only after a moment, because many packages try again at once. A server with such a loop would do nothing else, and never end. */
+const refuse = () => new Promise((_, reject) => setTimeout(() => reject(refusal()), 100));
+/** What all calls end up in: fetch(), node:http, and the handshake of the package ws. */
+export const load = (...values) => refusal ? refuse() : plain(...values);
 const all = globalThis.caches;
 const own = name => {
   const ask = method => async (...values) => (await all.open(${JSON.stringify(`${randomUUID()} `)} + name))[method](...values);

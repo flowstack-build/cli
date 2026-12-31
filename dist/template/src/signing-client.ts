@@ -48,6 +48,8 @@ export interface Exchange {
     positions: Position[];
     balance: { total: number; free: number };
     loaded: { orders: boolean; positions: boolean; balance: boolean };
+    /** What the client last heard. It signs a change of the leverage with this margin type, also when Hyperliquid has another one by now. */
+    fetchedLeverage?: Record<string, { marginType?: string } | undefined>;
     /** Another number after every new price. */
     getTickersVersion(): number;
     subscribe(onChange: () => void): () => void;

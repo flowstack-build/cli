@@ -60,7 +60,8 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-
 .market { display: flex; flex-direction: column; min-width: 0; padding: var(--gap); gap: var(--gap); }
 .quote { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px var(--gap); }
 .quote h2 { font-size: 14px; font-weight: 500; color: var(--muted); }
-.jump { display: none; float: right; color: var(--text); }
+.jump { float: right; margin-left: 20px; color: var(--text); font-size: 14px; font-weight: 500; }
+.jump[href="#markets"] { display: none; }
 .quote > :first-child { flex: 1 1 300px; min-width: 0; }
 .last-price { white-space: nowrap; font-size: 34px; font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; }
 .last-price .change { font-size: 15px; font-weight: 500; letter-spacing: 0; margin-left: 6px; }
@@ -75,6 +76,8 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-
 /* What is above Buy and Sell keeps its height, so that these two never move under a finger. `svh` does not change when a phone hides its address bar. */
 .chart { position: relative; flex: none; height: 52svh; min-height: 300px; }
 #chart { position: absolute; inset: 0; }
+/* In the corner of the two scales, where the chart shows nothing. */
+.chart::after { content: "UTC"; position: absolute; right: 0; bottom: 6px; width: 54px; color: var(--muted); font-size: 11px; text-align: center; pointer-events: none; }
 
 .message {
   position: absolute;
@@ -116,8 +119,11 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-
 .trade button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .trade button:hover { border-color: var(--muted); }
 .trade button:disabled, .trade button[aria-disabled] { opacity: 0.45; cursor: not-allowed; }
-/* Two lines, so that a longer text there does not move the buttons below. */
+/* Room for the longest text there, so that another one does not move the buttons below. A line is 1.45em. */
 .trade #ticket-note { min-height: 2.9em; }
+.trade #leverage { min-height: 5.8em; color: var(--text); }
+.trade .lower { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.trade .lower button { flex: none; color: var(--text); }
 .trade .sides { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 24px; }
 .trade #buy { background: var(--up); color: var(--bg); font-weight: 600; }
 .trade #sell { background: var(--down); color: var(--bg); font-weight: 600; }
@@ -170,13 +176,17 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-
 @media (max-width: 860px) {
   main { display: block; }
   .quote > *, .intervals { width: 100%; }
-  .jump { display: inline; }
+  .jump[href="#markets"] { display: inline; }
   .intervals button { flex: 1; min-width: 0; padding: 8px 0; }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .markets { border-left: 0; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
   .markets input, .trade :is(input:not([type="checkbox"]), select) { font-size: 16px; }
   #market-list button { padding-block: 10px; }
 }
+
+@media (max-width: 480px) { .trade #leverage { min-height: 7.25em; } }
+@media (max-width: 370px) { .trade #leverage { min-height: 8.7em; } }
+@media (max-width: 330px) { .trade #leverage { min-height: 10.15em; } }
 
 /* Fingers need more room than a mouse. */
 @media (pointer: coarse) {

@@ -7373,7 +7373,7 @@ import path26 from "node:path";
 import { parseArgs } from "node:util";
 
 // package.json
-var version = "0.3.0";
+var version = "0.3.1";
 var engines = {
   node: ">=22.12"
 };
@@ -9538,9 +9538,24 @@ var breakable = (text3) => ["", ...text3, ""].join("(?:\\\\\\n)?");
 var INLINE = new RegExp(`(["'\`])(${breakable("AGFzbQEAAA")}[\\w+/=]*(?:\\\\\\n[\\w+/=]*)*)\\1`, "g");
 
 // ../deploy-action/src/workflow-line.ts
-var PLAIN = /^(?!(?:true|false|null|\.nan|\.inf)$)(?:[a-z_/]|\.{1,2}(?:\/|$)|\.[a-z_])[\w ./@=&|-]*(?<! )$/i;
+var PLAIN = /^(?!(?:true|false|null|\.nan|\.inf)$)(?:[a-z_/]|\.{1,2}(?:\/|$)|\.[a-z_])(?:[\w ./@=&|-]|:(?=\S))*(?<! )$/i;
 var quoteForYaml = (value) => PLAIN.test(value) ? value : JSON.stringify(value);
-var workflowLine = (name, value) => `"${name}: ${quoteForYaml(value)}"`;
+var STEP = "in the with: block of the deploy step in the workflow file";
+var INDENT = " ".repeat(10);
+var isShort = ([, value]) => PLAIN.test(value);
+var between = (line) => `"${line.join(": ")}"`;
+function writeOut([name, value]) {
+  const parts = value.split("\n");
+  const isList = parts.length > 1 && parts.every((part) => /^[^\s\p{C}](?:[^\p{C}]*[^\s\p{C}])?$/u.test(part));
+  return (isList ? [`${name}: |-`, ...parts.map((part) => `  ${part}`)] : [`${name}: ${quoteForYaml(value)}`]).map((line) => `${INDENT}${line}
+`).join("");
+}
+var workflowLine = (name, value) => isShort([name, value]) ? between([name, value]) : `${name}: ${quoteForYaml(value)}`;
+var showLines = (text3, lines2, joint = " and ") => lines2.every(isShort) ? `${text3} ${lines2.map(between).join(joint)}.` : `${text3.replace(/:$/, "")}:
+${lines2.map(writeOut).join(joint === " and " ? "" : `${joint.trim()}
+`)}`;
+var addLines = (lines2) => showLines(`set ${lines2.length > 1 ? "these lines" : "this line"} ${STEP}:`, lines2);
+var setLine = (name, value) => isShort([name, value]) ? `set ${between([name, value])} ${STEP}.` : addLines([[name, value]]);
 
 // ../deploy-action/src/lost-server.ts
 var LOCAL = /\b(?:http|ws)s?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::(?!8545\b)\d+)/g;
@@ -9642,7 +9657,31 @@ function hasDefault(code, name, after) {
   const placeholder = isOwnSecret(name) ? void 0 : PLACEHOLDER.exec(after)?.[1];
   return placeholder ? new RegExp(`[=!]==? ${placeholder}`).test(code) : DEFAULT.test(after);
 }
+function readText(code, start, end) {
+  let [from, to] = [start, end + (/^ (?:\?\?|\|\|) ""/.exec(code.slice(end, end + 6))?.[0].length ?? 0)];
+  const calls = [];
+  for (; ; ) {
+    const call = /^\??\.(\w+)\(/.exec(code.slice(to, to + 100));
+    const opening = /(?:(?<![\w$.])String)?\($/.exec(code.slice(Math.max(0, from - 10), from))?.[0];
+    if (call) {
+      calls.push(call[1]);
+      to = findClosing(code, to + call[0].length - 1) + 1;
+    } else if (code[to] === ")" && opening && !/[\w$]/.test(opening === "(" ? code[from - 2] ?? "" : "")) {
+      from -= opening.length;
+      to++;
+    } else return { from, to, calls };
+  }
+}
+var ASKS_WHICH = /(?:\]\.includes|(?<![\w$.])_\w*\.test)\($/;
+function isChecked(code, start, end) {
+  const { from, to, calls } = readText(code, start, end);
+  const asks = ASKS_WHICH.exec(code.slice(Math.max(0, from - 200), from))?.[0];
+  if (asks ? code[to] !== ")" : !calls.length || !IS_SETTING.test(code.slice(to, to + 20))) return false;
+  const condition = findCondition(code, asks?.startsWith("]") ? code.lastIndexOf("[", from) : from - (asks?.length ?? 0));
+  return condition === void 0 || !refusesWithout(code, condition);
+}
 function isOptionalAt(code, start, end) {
+  if (isChecked(code, start, end)) return true;
   const before = code.slice(Math.max(0, start - 100), start);
   const isConverted = /(?<![\w$.])(?:Number|parseInt|parseFloat|String)\($/.test(before);
   const after = code.slice(end, end + 1e3).replace(/^\?\.\w+\([^()]*\)(?:\??\.\w+\([^()]*\))*/, "").replace(isConverted ? /^(?:, \d+)?\)/ : /(?!)/, "");
@@ -9719,13 +9758,18 @@ function findGuarded(code, value) {
   const found = [];
   const has = new RegExp(`^(?:!!)?${value}${CHAIN}(?: !==? ${NOTHING})?$`);
   const lacks = new RegExp(`^(?:!${value}${CHAIN}|${value}${CHAIN} ===? ${NOTHING})$`);
-  const choice = new RegExp(`^${value}${CHAIN}( [!=]==? ${NOTHING})?(?: && [^?:;{}]*?)? \\? `);
+  const chosen = new RegExp(`^${value}${CHAIN}( [!=]==? ${NOTHING})?(?: && [^?:;{}]*?)? \\? `);
   const uses = [...code.matchAll(new RegExp(value, "g"))];
   if (uses.length > MOST_USES) return found;
-  for (const { index } of uses) {
+  for (const { 0: use, index } of uses) {
     const opening = findCondition(code, index);
     if (opening === void 0) {
-      const [start, compared] = code.slice(index, index + 1e3).match(choice) ?? [];
+      const isWord = `${value}${CHAIN} === "[^"]+"`;
+      const setting = new RegExp(`^${isWord}(?: \\|\\| ${isWord})* \\? `).exec(code.slice(index, index + 1e3))?.[0];
+      const { from, to } = readText(code, index, index + use.length);
+      const choice = setting ? index + setting.length : code.startsWith(") ? ", to) && ASKS_WHICH.test(code.slice(Math.max(0, from - 200), from)) ? to + 4 : void 0;
+      if (choice !== void 0) found.push([choice, findEnd(code, choice, ":")]);
+      const [start, compared] = code.slice(index, index + 1e3).match(chosen) ?? [];
       if (start === void 0) continue;
       const middle = findEnd(code, index + start.length, ":");
       if (code[middle] !== ":") continue;
@@ -10060,6 +10104,23 @@ function sendWithAnswer(response, log, env) {
 const RETRY = 30000;
 let outsideEnv;
 let outsideTimer;
+/** The lines of requests that have not left yet, and what lets those go at once that wait for more lines. */
+const leaving = new Set();
+const pauses = new Set();
+const pauseForMore = ms => new Promise(resolve => {
+  const go = () => { pauses.delete(go); resolve(); };
+  pauses.add(go);
+  wait(ms).then(go);
+});
+/**
+ * For a server that ends: sends all lines of now, and waits until the log has them, for so many ms at most. Not those that come meanwhile, because a bot that logs again and again
+ * would otherwise use up all of the time.
+ */
+export async function sendLastLines(ms) {
+  const sent = [...leaving];
+  for (const go of pauses) go();
+  await Promise.race([Promise.all(sent).then(sendOutside), wait(ms)]);
+}
 export function logOutside(env) {
   outsideEnv = env;
   outsideTimer = undefined;
@@ -10200,7 +10261,10 @@ export function withLog(request, { pathname }, env, ctx, answer) {
   log.flush = () => {
     if (isWaiting) return;
     const after = pause;
-    waitUntil(Promise.race([Promise.race([finished, wait(10000)]).then(() => wait(after)), ending]).then(() => { isWaiting = false; return send(log, env); }));
+    const sent = Promise.race([Promise.race([finished, wait(10000)]).then(() => pauseForMore(after)), ending]).then(() => { isWaiting = false; return send(log, env); });
+    // Elsewhere, Cloudflare can end a request before its lines have left, and nothing would take them out again.
+    if (log.goesOn) leaving.add(sent);
+    waitUntil(sent.finally(() => leaving.delete(sent)));
     isWaiting = true;
     pause = 10000;
   };
@@ -10258,9 +10322,9 @@ function splitBundle(bundle2, files) {
 // ../deploy-action/src/prisma.ts
 import { readdir as readdir4, readFile as readFile4 } from "node:fs/promises";
 import path7 from "node:path";
-var readText = (file) => readFile4(file, "utf8").catch(() => "");
+var readText2 = (file) => readFile4(file, "utf8").catch(() => "");
 var IS_CLIENT = /^config\.\w+Wasm = /m;
-var isPrismaPackage = async (folder2) => IS_CLIENT.test(await readText(path7.join(folder2, "index.js")));
+var isPrismaPackage = async (folder2) => IS_CLIENT.test(await readText2(path7.join(folder2, "index.js")));
 
 // ../deploy-action/src/private-certificates.ts
 var PRIVATE_CERTIFICATES = String.raw`import crypto from 'node:crypto';
@@ -14015,7 +14079,7 @@ ${found[1]}}`, 1)[0] : found?.[0];
       if (target2) mounts.set(target2, { prefix: join(mounts.get(file)?.prefix ?? "", address), isChecked: mounts.get(file)?.isChecked || before.some(isLogin) });
     }
   }
-  const isChecked = (call, address) => mounts.get(call.file)?.isChecked || call.before.some(isLogin) || checksVisitor(call.text) || call.last !== void 0 && checksVisitor(define(call.last) ?? "") || calls.some((other) => other.method === "use" && ([...other.before, ...other.last ? [other.last] : []].some(isLogin) || checksVisitor(other.text)) && isBelow(address, join(mounts.get(other.file)?.prefix ?? "", other.address)) && (other.file === call.file ? other.at < call.at : !mounts.has(other.file)));
+  const isChecked2 = (call, address) => mounts.get(call.file)?.isChecked || call.before.some(isLogin) || checksVisitor(call.text) || call.last !== void 0 && checksVisitor(define(call.last) ?? "") || calls.some((other) => other.method === "use" && ([...other.before, ...other.last ? [other.last] : []].some(isLogin) || checksVisitor(other.text)) && isBelow(address, join(mounts.get(other.file)?.prefix ?? "", other.address)) && (other.file === call.file ? other.at < call.at : !mounts.has(other.file)));
   const open = /* @__PURE__ */ new Set();
   const known = /* @__PURE__ */ new Set();
   for (const call of calls) {
@@ -14023,7 +14087,7 @@ ${found[1]}}`, 1)[0] : found?.[0];
     known.add(call.address);
     if (call.method === "use" && call.last && fileOf3(call.last, call.file)) continue;
     const address = join(mounts.get(call.file)?.prefix ?? "", call.address);
-    if (isDelicate(call.method, address, call.text, hasKeys) && !isChecked(call, address)) open.add(`${/^(?:use|all|route)$/.test(call.method) ? "" : `${call.method.toUpperCase()} `}${address}`);
+    if (isDelicate(call.method, address, call.text, hasKeys) && !isChecked2(call, address)) open.add(`${/^(?:use|all|route)$/.test(call.method) ? "" : `${call.method.toUpperCase()} `}${address}`);
   }
   for (const [file, code] of files) {
     if (checksVisitor(code)) continue;
@@ -14072,9 +14136,10 @@ function splitList(code) {
 var UNKNOWN = "\u2026";
 var ROUTER = "0fastify";
 var MAX_MS = 2e3;
-function search(find) {
+var LONG_MS = 2e4;
+function search(find, timeout = MAX_MS) {
   try {
-    return runInNewContext("find()", { find }, { timeout: MAX_MS });
+    return runInNewContext("find()", { find }, { timeout });
   } catch (error) {
     if (error.code !== "ERR_SCRIPT_EXECUTION_TIMEOUT") nothing("Could not check whether routes of the server are open to everyone.");
     return void 0;
@@ -14596,7 +14661,7 @@ function readRoutes(own, names) {
 var withoutRoutes = (unread) => ({ routes: /* @__PURE__ */ new Map(), shown: /* @__PURE__ */ new Map(), unread });
 function withRoutes(own) {
   const { names, users } = own.fastify;
-  return { ...own, ...(names.length ? search(() => readRoutes(own, names)) : void 0) ?? withoutRoutes(users) };
+  return { ...own, ...(names.length ? search(() => readRoutes(own, names), LONG_MS) : void 0) ?? withoutRoutes(users) };
 }
 
 // ../deploy-action/src/secrets-in-page.ts
@@ -14707,6 +14772,9 @@ const MAX_WAITING = 32_000_000;
 /** Nobody is cut off for less than this. */
 const FEW = 1_000_000;
 
+/** Our ends of the connections to visitors. */
+export const visitors = new WeakSet();
+
 /** The connections for which messages can wait. That goes on after we have closed one, until Cloudflare knows that the visitor is gone. */
 const connections = new Set();
 
@@ -14763,6 +14831,7 @@ class Connection extends SocketFrames {
   }
   open(headers) {
     const { 0: browser, 1: visitor } = new WebSocketPair();
+    visitors.add(visitor);
     connections.add(this);
     this.hold(visitor, () => connections.delete(this));
     for (const name of ['connection', 'upgrade', 'sec-websocket-accept', 'sec-websocket-extensions']) headers.delete(name);
@@ -15536,16 +15605,18 @@ var [FUNCTION, AUTHORIZER] = [callable([3, 127, 127, 127, 0]), callable([6, 127,
 var IDLE = "Nobody has used the app for a while.";
 var NOT_STARTED2 = "It did not start. ";
 var SERVER = `import { createServer, Server } from 'node:http';
+import { Socket } from 'node:net';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { httpServerHandler } from 'cloudflare:node';
 import util from 'node:util';
 import 'flowstack:random-bytes';
 import 'flowstack:ripemd160';
-import { ANSWER_SECONDS, answerKey, logOutside, noteEachRequest, sendOutside } from 'flowstack:log';
+import { ANSWER_SECONDS, answerKey, logOutside, noteEachRequest, sendLastLines } from 'flowstack:log';
+import { refuseCalls } from 'flowstack:globals';
 import { folder } from 'flowstack:page';
 import { requests, server } from 'flowstack:requests';
 import { isWithheld, loadFiles, pathsOf, saveAll, streaming } from 'flowstack:kept-files';
-import { upgrade } from 'flowstack:server-sockets';
+import { upgrade, visitors } from 'flowstack:server-sockets';
 ${AS_ENCODED}${END_REQUEST}const START_SECONDS = 25;
 const RETRY_SECONDS = 5;
 // With the ten to finish, the five minutes after the last visitor that builders know. The same for every app: a guess from its code whether
@@ -15589,7 +15660,7 @@ const { debuglog } = util;
 const shown = (process.env.NODE_DEBUG ?? '').toLowerCase().split(/[\\s,]+/);
 util.debuglog = util.debug = (name, ...rest) => shown.includes(String(name).toLowerCase()) ? debuglog(name, ...rest) : Object.assign(() => {}, { enabled: false });
 const every = globalThis.setInterval;
-globalThis.setInterval = (work, ...options) => every(typeof work === 'function' ? (...values) => { if (!isEnding && !isLeaving) work(...values); } : work, ...options);
+globalThis.setInterval = (work, ...options) => every(typeof work === 'function' ? (...values) => { if (!isEnding && !isLeaving && !isLost) work(...values); } : work, ...options);
 /**
  * Calls of this server to its own address. While no request, stream or WebSocket from outside is open, Cloudflare takes what a timer or a socket does for a part of the
  * request that came in last, also if that was such a call. So each one is inside of the one before, until Cloudflare refuses them. Otherwise all work, so none is stopped here.
@@ -15628,6 +15699,39 @@ globalThis.fetch = async (input, init) => {
   inARow.isTold = true;
   throw new Error(reason);
 };
+/**
+ * The other ways out of a server that Cloudflare has replaced: WebSockets, and connections of node:net and node:tls. fetch() is in like-node.ts, which node:http and the
+ * package ws use too, and cloudflare:sockets in databases.ts. What goes to a visitor still leaves. A new connection fails only after a moment, as fetch() does.
+ */
+const refused = () => new Error('Cloudflare has replaced this server, and the new one goes on. So this one sends nothing any more.');
+const { send } = WebSocket.prototype;
+WebSocket.prototype.send = function (...values) {
+  if (isLost && !visitors.has(this)) throw refused();
+  return send.apply(this, values);
+};
+const navigation = Object.getPrototypeOf(navigator);
+const { sendBeacon } = navigation;
+// It never throws, and says only whether it sends.
+navigation.sendBeacon = function (...values) { return !isLost && sendBeacon.apply(this, values); };
+globalThis.WebSocket = new Proxy(WebSocket, { construct(...values) {
+  if (!isLost) return Reflect.construct(...values);
+  const socket = Object.assign(new EventTarget(), { readyState: 0, close() {}, send() { throw refused(); } });
+  setTimeout(() => {
+    socket.readyState = 3;
+    const error = refused();
+    for (const event of [new ErrorEvent('error', { error, message: error.message }), new CloseEvent('close', { code: 1006 })]) { socket.dispatchEvent(event); socket['on' + event.type]?.(event); }
+  }, 100);
+  return socket;
+} });
+const { connect, _write, _writev } = Socket.prototype;
+Socket.prototype.connect = function (...values) {
+  if (!isLost) return connect.apply(this, values);
+  setTimeout(() => this.destroy(refused()), 100);
+  return this;
+};
+// Both write() and end() end up in these two, also those of node:tls.
+Socket.prototype._write = function (data, encoding, callback) { if (isLost) callback(refused()); else _write.call(this, data, encoding, callback); };
+Socket.prototype._writev = function (all, callback) { if (isLost) callback(refused()); else _writev.call(this, all, callback); };
 const listen = Server.prototype.listen;
 Server.prototype.listen = function (...options) {
   // Nothing else can reach a port here, so the first server that listens is the app. One of the package ws has only WebSockets.
@@ -15677,7 +15781,7 @@ function endWhenIdle(state) {
     isEnding = true;
     const last = ending = setTimeout(async () => {
       await saveAll(true);
-      await sendOutside();
+      await sendLastLines(5_000);
       await state.storage.sync();
       if (running || ending !== last || server.state !== state) return;
       // An answer or a write that is still on its way would fail with the object.
@@ -15701,10 +15805,11 @@ async function endServer(state, error) {
   };
   setTimeout(endForAll, 10_000);
   try {
-    // An answer that is still on its way would fail with the object. With a thousand requests a second, some took half a second. The lines of the log about them leave a second later.
+    // An answer that is still on its way would fail with the object. With a thousand requests a second, some took half a second.
     for (let i = 0; i === 0 || unanswered.size && i < 5; i++) await new Promise(resolve => setTimeout(resolve, 1_500));
     await saveAll(true);
-    await sendOutside();
+    // Whoever comes now waits for this too.
+    await sendLastLines(1_500);
     await state.storage.sync();
     await new Promise(resolve => setTimeout(resolve, 100));
   } catch { return endForAll(); }
@@ -15738,14 +15843,41 @@ async function leave(close) {
   while (unanswered.size && lasts(CALM_SECONDS + LAST_SECONDS)) await pause();
   if (unanswered.size) {
     for (const visit of unanswered) visit.interrupt?.();
-    // The lines of the log about them leave a second later.
+    // An answer that is still on its way would fail with the object.
     await new Promise(resolve => setTimeout(resolve, 1_500));
   }
   await saveAll(true);
-  await sendOutside();
-  // What a bot has written meanwhile.
+  // The object waits for five seconds more than the last answers can take: see LEAVE_MS in apps/deploy-api/src/cloudflare.ts.
+  await sendLastLines(Math.min(5_000, (CALM_SECONDS + LAST_SECONDS + 4) * 1_000 - (Date.now() - from)));
+  // What a bot has written meanwhile, and what the last requests logged after their answers.
   await saveAll(true);
+  await sendLastLines(Math.min(1_000, (CALM_SECONDS + LAST_SECONDS + 4) * 1_000 - (Date.now() - from)));
   await server.state.storage.sync();
+}
+/** Its bot must not trade next to that of the new server. */
+function refuseAll() {
+  isLost = true;
+  server.refused = refused;
+  refuseCalls(refused);
+}
+/**
+ * The next server can start in this process while this one still runs. Its start puts back fetch() and all else that keeps the orders of this one from leaving. So before that, it calls
+ * what this leaves for it: nothing leaves this server from then on, and the start waits until it has ended. See each-start.ts.
+ */
+function endForNext(state) {
+  const { abort } = state;
+  const { promise: hasNext, resolve: tellNext } = Promise.withResolvers();
+  const { promise: ended, resolve: sayEnded } = Promise.withResolvers();
+  let hasEnded = false;
+  Object.defineProperty(state, 'abort', { configurable: true, value: reason => { hasEnded = true; sayEnded(); return abort.call(state, reason); } });
+  // Only this server can end itself, and not from within the start of another one.
+  hasNext.then(() => { state.abort('Cloudflare has replaced this server.'); });
+  globalThis.flowstackEndings.push(() => {
+    if (hasEnded) return;
+    refuseAll();
+    tellNext();
+    return ended;
+  });
 }
 /**
  * Cloudflare can replace a server without a word. The one from before keeps its requests and timers then, but not its storage: nothing that it does is saved any more. So everybody
@@ -15753,11 +15885,12 @@ async function leave(close) {
  */
 server.noteError = error => {
   if (isLost || !/^Durable Object reset/.test(error?.message)) return;
-  isLost = true;
   const { state } = server;
+  refuseAll();
   for (const visit of unanswered) visit.interrupt?.(LOST);
-  // With the lines of the log about them, which leave a second later.
-  withoutRequest(setTimeout, () => { state.abort('Cloudflare has replaced this server.'); }, 1_500);
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // The answers have time to leave, and so do the lines, once the requests have written that they were interrupted. Three seconds at most.
+  withoutRequest(() => Promise.all([wait(1_500), wait(200).then(() => sendLastLines(2_800))])).then(() => { state.abort('Cloudflare has replaced this server.'); });
 };
 function startServer(state) {
   const { promise, resolve, reject } = Promise.withResolvers();
@@ -15786,6 +15919,7 @@ async function answerRequest(request, env, { state }) {
   const { ASSETS } = env;
   if (!server.state) {
     Object.assign(server, { state, files: ASSETS });
+    endForNext(state);
     logOutside(env);
   }
   // Only this server knows how to finish. The app does not see that it can be asked to.
@@ -16295,7 +16429,7 @@ var NONE = workflowLine("server", "none");
 var SKIPPED2 = /^(?:node_modules|dist|build|out|coverage|public|tests?|__tests__|__mocks__|e2e|cypress|\..*)$/;
 var MOCK = /(?:^|[/_.:-])(?:mock(?:s|ed)?|fakes?|stubs?|dummy|simulat(?:or|ed|ion)|sandbox|fixtures?|tests?|e2e|examples?|demo)(?=[/_.:-]|$)/i;
 var isFastify = ({ own }) => own.fastify !== void 0 || own.packages.has("fastify");
-var adviseFastify = ({ name }) => `${name} is the server of this page, but it does not run here, because the deploy does not start a server with Fastify by itself. Anyone who opens the app could use its routes, with any keys that the server has, so let those that trade or show private data check who asks first. Then ${inWorkflow(name)}.`;
+var adviseFastify = ({ name }) => `${name} is the server of this page, but it does not run here, because the deploy does not start a server with Fastify by itself. Anyone who opens the app could use its routes, with any keys that the server has, so let those that trade or show private data check who asks first. Then ${setLine("server", name)}`;
 var inRepository = (workspace, file) => path9.relative(workspace, file).split(path9.sep).join("/");
 var codeOf = ({ sections }) => [...sections.values()].join("\n");
 var list2 = (items, length = 5) => items.slice(0, length).join(", ") + (items.length > length ? ` and ${items.length - length} more` : "");
@@ -16328,7 +16462,7 @@ var IMPORTS_SERVER = /(?:\bfrom|\brequire\(|\bimport)\s*["'](?:node:https?|https
 async function describe3(entry, { workspace, directory, outputs, read: read5, unread }, script = "") {
   const root = isWithin(directory, entry) ? directory : workspace;
   const own = await read5(root, entry).catch(async (error) => {
-    if (IMPORTS_SERVER.test(await readFile6(entry, "utf8"))) unread?.set(inRepository(workspace, entry), error.message);
+    if (IMPORTS_SERVER.test(await readFile6(entry, "utf8"))) unread?.set(inRepository(workspace, entry), error);
     return void 0;
   });
   if (!own) return void 0;
@@ -16413,7 +16547,6 @@ function findLink(server, page, proxies) {
   if (inPage.length || local.length && asked.length) return { server, proxies: [], local: inPage, reason: `during development, the page asks for ${list2(asked, 3) || "its data"} on port ${portOf(local[0])}, and no other server in the repository uses that port` };
   return void 0;
 }
-var inWorkflow = (server) => `set ${workflowLine("server", server)} in the with: block of the deploy step in the workflow file, or "with: { server: ${quoteForYaml(server)} }" if it has none`;
 async function namesPort(directory, { ports }) {
   const config = (await readAll(directory, /^(?:vite|vue)\.config\./)).replace(/^\s*\/\/.*$/gm, "");
   return /\bproxy\s*:/.test(config) && (config.match(LOCAL) ?? []).some((address) => ports.includes(portOf(address)));
@@ -16427,21 +16560,22 @@ async function choose(servers, links, page, framework, { directory, workspace, c
     const other = links[0]?.server ?? others.find((server2) => listAsked(server2, page).length) ?? others[0];
     if (!other) return {};
     const asked = listAsked(other, page);
-    return { ...!links.length && { matches: asked.length }, advice: links.length ? `${other.name} answers during development, but it does not run here, because its name says that it makes up its data. If visitors may see that, ${inWorkflow(other.name)}.` : `${other.name} ${asked.length ? `answers ${list2(asked, 3)}, which the page asks for, but it does not run here, because no start script next to the page runs it, and ${await namesPort(directory, other) ? "the deploy cannot tell whether the page asks this server, because the Vite config takes the address of its proxy from a variable" : "nothing says that the page asks this server: no port that both name, and it does not send the page"}. If it is the right one` : "is a server with routes, but it does not run here, because no start script runs it and nothing shows that the page needs it. If the page does"}, ${inWorkflow(other.name)}.` };
+    return { ...!links.length && { matches: asked.length }, advice: links.length ? `${other.name} answers during development, but it does not run here, because its name says that it makes up its data. If visitors may see that, ${setLine("server", other.name)}` : `${other.name} ${asked.length ? `answers ${list2(asked, 3)}, which the page asks for, but it does not run here, because no start script next to the page runs it, and ${await namesPort(directory, other) ? "the deploy cannot tell whether the page asks this server, because the Vite config takes the address of its proxy from a variable" : "nothing says that the page asks this server: no port that both name, and it does not send the page"}. If it is the right one` : "is a server with routes, but it does not run here, because no start script runs it and nothing shows that the page needs it. If the page does"}, ${setLine("server", other.name)}` };
   }
-  if (real.length > 1) return { advice: `${list2(real.map(({ server: server2 }) => server2.name))} could each be the server of this page, and the deploy does not guess, so none of them runs here. To choose one, ${inWorkflow(real[0].server.name)}.` };
+  if (real.length > 1) return { advice: `${list2(real.map(({ server: server2 }) => server2.name))} could each be the server of this page, and the deploy does not guess, so none of them runs here. To choose one, ${setLine("server", real[0].server.name)}` };
   const [link] = real;
   const { server, local } = link;
   await ask2?.(server);
-  const open = isFastify(server) || server.own.routes ? [] : findOpenRoutes(server.own);
-  const risk = `Without a login, anyone who opens the app could use ${list2(open)} of ${server.name}, with any keys that the server has. Let these routes check who asks first.`;
-  if (server.isPart) return { advice: `${server.name} is the server of this page, but another file starts it, and no script in a package.json says which, so it does not run here. To run it, ${inWorkflow(server.name)}, or name the file that starts it there.` };
-  if (local.length) return { advice: `${server.name} answers ${list2(local)} during development. It can run on Flowstack too, once the page asks its own address. ${adviseLine(page, local, framework, inRepository(workspace, directory) && `${inRepository(workspace, directory)}/`)} The next deploy then runs the server.${page.isBuilt && !isFastify(server) ? "" : ` Also ${inWorkflow(server.name)}.`}${open.length ? ` But look at its routes before you do that. ${risk}` : ""}` };
-  if (link.proxies.some(({ isUnclear: isUnclear2 }) => isUnclear2)) return { advice: `${server.name} is the server of this page, but the Vite config changes the addresses on the way to it, in a form that the deploy does not read, so it does not run here. Write the change as rewrite: address => address.replace(/^\\/api/, ''), or leave it out and let the server answer the same addresses.${isFastify(server) ? ` Also ${inWorkflow(server.name)}.` : ""}` };
-  if (isForOneComputer(codeOf(server.own))) return { advice: `${server.name} is the server of this page, but it does not run here, because its code lets it listen only for your own computer (127.0.0.1 or localhost in listen()). If anyone may use its routes${open.length ? `, such as ${list2(open)}` : ""}, ${inWorkflow(server.name)}.` };
+  const found = isFastify(server) || server.own.routes ? [] : search(() => findOpenRoutes(server.own), LONG_MS);
+  const open = found ?? [];
+  const risk = !found ? `The deploy could not check which routes of ${server.name} are open to everyone. Let those that trade or show private data check who asks first.` : `Without a login, anyone who opens the app could use ${list2(open)} of ${server.name}, with any keys that the server has. Let these routes check who asks first.`;
+  if (server.isPart) return { advice: `${server.name} is the server of this page, but another file starts it, and no script in a package.json says which, so it does not run here. To run it, ${setLine("server", server.name)} Or name the file that starts it there.` };
+  if (local.length) return { advice: `${server.name} answers ${list2(local)} during development. It can run on Flowstack too, once the page asks its own address. ${adviseLine(page, local, framework, inRepository(workspace, directory) && `${inRepository(workspace, directory)}/`)} The next deploy then runs the server.${page.isBuilt && !isFastify(server) ? "" : ` Also ${setLine("server", server.name)}`}${!found || open.length ? ` But look at its routes before you do that. ${risk}` : ""}` };
+  if (link.proxies.some(({ isUnclear: isUnclear2 }) => isUnclear2)) return { advice: `${server.name} is the server of this page, but the Vite config changes the addresses on the way to it, in a form that the deploy does not read, so it does not run here. Write the change as rewrite: address => address.replace(/^\\/api/, ''), or leave it out and let the server answer the same addresses.${isFastify(server) ? ` Also ${setLine("server", server.name)}` : ""}` };
+  if (isForOneComputer(codeOf(server.own))) return { advice: `${server.name} is the server of this page, but it does not run here, because its code lets it listen only for your own computer (127.0.0.1 or localhost in listen()). If anyone may use its routes${open.length ? `, such as ${list2(open)}` : ""}, ${setLine("server", server.name)}` };
   if (isFastify(server)) return { advice: adviseFastify(server) };
   const isUnclear = String(open) === "the message close";
-  if (open.length && !isUnclear) return { advice: `${server.name} is the server of this page, but it does not run here, because nobody asked for that and it may be meant for your computer alone. ${risk} If they may be open to everyone, ${inWorkflow(server.name)}.` };
+  if (!found || open.length && !isUnclear) return { advice: `${server.name} is the server of this page, but it does not run here, because nobody asked for that and it may be meant for your computer alone. ${risk} If ${found ? "they" : "all of them"} may be open to everyone, ${setLine("server", server.name)}` };
   return { link, isUnclear };
 }
 async function chooseFor({ page: all, outputs, read: read5, ...choice }) {
@@ -16504,9 +16638,18 @@ async function readCode(directory, files, options = {}) {
 }
 function readSvelte(code, kind2) {
   const names = [...code.matchAll(new RegExp(`import \\{([^}]*)\\} from "_env_static_${kind2}"`, "g"))].flatMap(([, list4]) => list4.split(",").map((name) => name.trim().split(" ")[0])).filter(Boolean);
-  const dynamic = new RegExp(`import \\{ env(?: as (\\w+))? \\} from "_env_dynamic_${kind2}"`).exec(code);
-  const read5 = dynamic ? readProcess(code.replace(new RegExp(`(?<![\\w$.])${dynamic[1] ?? "env"}(?=\\??\\.|\\[)`, "g"), "process.env"), code) : [];
-  return [...names.map((name) => ({ name, earlier: [], isOptional: false, isStatic: true })), ...read5.map((each) => ({ ...each, isStatic: false }))];
+  const others = new Set(readProcess(code, code).map(({ name }) => name));
+  const readObject2 = (imported) => {
+    const match = imported.exec(code);
+    const local = `(?<![\\w$.])${match?.[1] ?? "env"}`;
+    return match ? readProcess(code.replace(new RegExp(`${local}(?=\\??\\.|\\[)|(?<=\\} = )${local}(?=[;,])`, "g"), "process.env"), code).filter(({ name }) => !others.has(name)) : [];
+  };
+  return [
+    ...names.map((name) => ({ name, earlier: [], isOptional: false, isStatic: true })),
+    // The build fails without a name of the list above, but not without one that is read like this.
+    ...readObject2(new RegExp(`import \\* as (\\w+) from "_env_static_${kind2}"`)).map((each) => ({ ...each, isStatic: true })),
+    ...readObject2(new RegExp(`import \\{ env(?: as (\\w+))? \\} from "_env_dynamic_${kind2}"`)).map((each) => ({ ...each, isStatic: false }))
+  ];
 }
 var readRoute = (code) => [...code.matchAll(/^(?:export )?(?:default )?(?:(?:const|var|let) \w+ = )?(?=(?:async )?(?:function\b|\())/gm)].flatMap(({ 0: text3, index }) => {
   const handler = parseFunction(code.slice(index + text3.length));
@@ -16534,9 +16677,10 @@ async function readSources(directory) {
 }
 async function findPageValues(directory, inEachFile = false) {
   const found = [];
+  const hasServer = await rendersOnServer(directory, await readPackage(directory));
   for (const [file, code] of await readSources(directory)) {
     const canDoWithout = ({ name, isOptional }) => isOptional || STATISTICS.test(name) && !STOPS.test(code);
-    found.push(...[...readPage(code), ...readSvelte(code, "public").filter(({ isStatic }) => isStatic)].map((read5) => ({ ...read5, isOptional: canDoWithout(read5), place: "page", file })));
+    found.push(...[...readPage(code), ...readSvelte(code, "public").filter(({ isStatic }) => isStatic || !hasServer)].map((read5) => ({ ...read5, isOptional: canDoWithout(read5), place: "page", file })));
   }
   const configs = (await readdir7(directory)).filter((file) => /^(?:vite|next)\.config\.[cm]?[jt]s$/.test(file));
   for (const [file, text3] of await readCode(directory, configs)) found.push(...readConfig(blankTexts(text3)).map((read5) => ({ ...read5, place: "page", file, isFromConfig: true })));
@@ -16905,7 +17049,7 @@ var REFUSED2 = {
   "@hono/node-server": "@hono/node-server replaces parts of the runtime that Flowstack needs. Use Express instead, or put the Hono app in api/, with one file per address"
 };
 var BUILD_FOLDER = /^(?:dist|build|out)\b/;
-var readText2 = (file) => readFile10(file, "utf8").catch(() => "");
+var readText3 = (file) => readFile10(file, "utf8").catch(() => "");
 var splitCommands = (script = "") => script.split(/&&|\|\||;/).map((command) => command.trim());
 function findCalled(scripts, command) {
   const called = command.match(/^(?:npm|yarn|pnpm|bun)\s+(?:run\s+(?:-\S+\s+)*)?([\w:.-]+)/)?.[1];
@@ -16934,7 +17078,7 @@ async function findSource(directory, built, commands) {
   const texts = [...commands];
   for (const command of commands) {
     const script = await findRunFile(directory, command);
-    if (script) texts.push(await readText2(script));
+    if (script) texts.push(await readText3(script));
   }
   const names = texts.flatMap((text3) => [
     ...[...text3.matchAll(/\besbuild\s+(?:-\S+\s+)*([^\s-]\S*\.[cm]?[jt]sx?)/g)].map((match) => match[1]),
@@ -17000,6 +17144,7 @@ function isGuard(name, definition) {
   if (definition === void 0) return /(?:^|\.)(?:auth|authenticate)$|(?:require|ensure|verify|check|is)\w*(?:auth|login|logged|session|user|admin)|guard|protect/i.test(name) && !/rout/i.test(name);
   return !asksForPassword(definition) && /\b40[13]\b|\bredirect\([^;]*(?:log-?in|sign-?in|auth)/i.test(definition) && !/["'`]\/api\b/.test(definition);
 }
+var FOR_API = String.raw`\w+\.(?:path|url|originalUrl)\.startsWith\("\/api\/?"\)`;
 async function findPackageFolder(file, root) {
   for (let folder2 = path13.dirname(file); folder2 !== root && isWithin(root, folder2); folder2 = path13.dirname(folder2)) if (await exists(path13.join(folder2, "package.json"))) return folder2;
   return root;
@@ -18192,13 +18337,13 @@ function findSetValues({ files, unread, read: read5 }, workflow, github, { usual
     const values = parseEnvFile(read5(file) ?? "", file).filter(({ value }) => value);
     return values.length ? [{ file, values }] : [];
   });
-  const inWorkflow2 = (workflow?.lines ?? []).flatMap(({ name, text: text3, line }) => {
+  const inWorkflow = (workflow?.lines ?? []).flatMap(({ name, text: text3, line }) => {
     const reference = readReference(text3);
     const value = !reference ? text3 : reference.kind === "vars" ? github.variables.get(reference.name) : github.secrets.has(reference.name) || reference.name === "GITHUB_TOKEN" ? `\${{ secrets.${reference.name} }}` : void 0;
     return value ? [{ name, value, line, reference }] : [];
   });
   const isFromHost = (name) => isGiven(name, isForNetlify) && !saysSecret(name);
-  const find = (name) => [...inWorkflow2, ...inFiles.flatMap(({ values }) => values)].filter((each) => each.name === name).map(({ value }) => value).concat(given[name] ?? [], isFact(`$${name}`) || isFromHost(name) ? "" : []);
+  const find = (name) => [...inWorkflow, ...inFiles.flatMap(({ values }) => values)].filter((each) => each.name === name).map(({ value }) => value).concat(given[name] ?? [], isFact(`$${name}`) || isFromHost(name) ? "" : []);
   const doubts = [];
   const notes = [];
   const check2 = (name, text3, from) => {
@@ -18212,7 +18357,7 @@ function findSetValues({ files, unread, read: read5 }, workflow, github, { usual
     const isRead = isForPage(name) && !FOR_PAGE.test(name);
     doubts.push({ name, from, why: isRead ? `${why}, and the page reads it` : why, ...!secrets.length && { seen: see(text3) }, mark: isForPage(name) ? forPage(mark) : mark });
   };
-  for (const { name, value, line, reference } of inWorkflow2) {
+  for (const { name, value, line, reference } of inWorkflow) {
     if (value === standIns.get(name)) continue;
     const day = reference && github.secrets.get(reference.name)?.slice(0, 10);
     check2(name, value, `${WORKFLOW_FILE2}, line ${line}${reference ? `: the ${reference.kind === "vars" ? "variable" : "secret"} ${reference.name} on GitHub${reference.kind === "secrets" && day ? `, set on ${day}` : ""}` : ""}`);
@@ -18227,8 +18372,8 @@ function findSetValues({ files, unread, read: read5 }, workflow, github, { usual
     else check2(name, value, from);
   }
   return {
-    files: [...inWorkflow2.length ? [{ file: WORKFLOW_FILE2, names: inWorkflow2.map(({ name }) => name) }] : [], ...inFiles.map(({ file, values }) => ({ file, names: values.map(({ name }) => name) }))],
-    names: /* @__PURE__ */ new Set([...inWorkflow2.map(({ name }) => name), ...inFiles.filter(({ file }) => usual.includes(path22.posix.normalize(file))).flatMap(({ values }) => values.map(({ name }) => name))]),
+    files: [...inWorkflow.length ? [{ file: WORKFLOW_FILE2, names: inWorkflow.map(({ name }) => name) }] : [], ...inFiles.map(({ file, values }) => ({ file, names: values.map(({ name }) => name) }))],
+    names: /* @__PURE__ */ new Set([...inWorkflow.map(({ name }) => name), ...inFiles.filter(({ file }) => usual.includes(path22.posix.normalize(file))).flatMap(({ values }) => values.map(({ name }) => name))]),
     doubts,
     notes
   };

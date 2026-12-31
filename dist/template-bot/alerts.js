@@ -35,6 +35,12 @@ export async function sendAlerts() {
     (SELECT id FROM trades WHERE alert_after <= ? AND alert_sent IS NULL ORDER BY id LIMIT 10) RETURNING *`).all(now + 30_000, now);
   if (!trades.length) return;
   trades.sort((a, b) => a.id - b.id);
-  await send(`Paper trades, play money only\n${trades.map(describe).join('\n')}`);
+  try {
+    await send(`Paper trades, play money only\n${trades.map(describe).join('\n')}`);
+  } catch (error) {
+    // For the page, and so that the next run tries it again.
+    for (const { id } of trades) db.prepare('UPDATE trades SET alert_after = 1 WHERE id = ?').run(id);
+    throw error;
+  }
   for (const { id } of trades) db.prepare('UPDATE trades SET alert_sent = ? WHERE id = ?').run(Date.now(), id);
 }

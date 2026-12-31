@@ -18,6 +18,7 @@ Everything that is only in memory is then gone. Every `time` in the code and the
 | `kraken.js` | Loads the candles | Another exchange |
 | `alerts.js` | Messages to Discord or Telegram | Other texts |
 | `database.js` | The tables | New data to keep |
+| `local.js` | Lets the bot on this computer take the values for alerts only from `.env` | New values: add their names |
 | `server.js` | The addresses `/api/run`, `/api/run-once` and `/api/state` | Rarely |
 | `public/index.html` | The page, without a build | What the user wants to see |
 | `vercel.json` | How often the bot runs, at most once a minute, in UTC | Rarely |
@@ -29,7 +30,9 @@ which the page shows, and set `IS_EXAMPLE` to `false`. `strategy.test.js` then f
 
 - **Use only the arguments,** no clock, no `fetch` and no random number. Otherwise the bot decides differently when it has to catch up.
 - For a rule on hours or days, make the candles longer with `MINUTES`, not `CANDLES` larger: Kraken keeps 720, and what the rule needs is missing for catching up.
-- Keep the list of markets below ten, because a run has 30 seconds. Never set `FEE` or `SLIPPAGE` to 0 to make the result look better. Ask the user for the fee of their account.
+- Keep the list of markets below ten, because a run has 30 seconds. Never set `FEE` or `SLIPPAGE` to 0 to make the result look better.
+- **Ask the user where they trade, and set `FEE` to what that exchange takes of a market order,** such as `0.001` for 0.1 %. A trade wins only if the price rises by more than
+  `FEE` and `SLIPPAGE` twice: 1.7 % with the values of Kraken. Tell the user before you build a rule with a smaller target, because it loses every time.
 
 A bot that has run already keeps its trades and its play money. What a change does to it:
 
@@ -56,6 +59,8 @@ npm test
 npm run dev
 ```
 
+`npm install` can warn that `prebuild-install` is no longer maintained. It is a part of `better-sqlite3`, and there is nothing to do.
+
 Open http://localhost:3000 and press "Run the bot once". The first run goes through the last hours of real candles, so the page shows at once what the rule
 would have done. To see that again after a change, stop the server, delete `data.db`, and start it again.
 
@@ -77,7 +82,9 @@ its trades. Follow a deploy with the Flowstack MCP server's `deploy_status` with
 ## Alerts
 
 1. Ask the user to write the values into a file `.env` in this folder, and never into the chat:
-   `DISCORD_WEBHOOK_URL=...` for Discord, or `TELEGRAM_BOT_TOKEN=...` and `TELEGRAM_CHAT_ID=...` for Telegram.
+   - **Discord:** `DISCORD_WEBHOOK_URL=...`, the address of a webhook. It is in the settings of a channel, under Integrations, then Webhooks.
+   - **Telegram:** `TELEGRAM_BOT_TOKEN=...` and `TELEGRAM_CHAT_ID=...`. The user writes `/newbot` to `@BotFather`, which gives the token, then any message to the new bot,
+     and opens `https://api.telegram.org/bot<token>/getUpdates` in the browser. The number behind `"chat":{"id":` is the second value.
 2. `npm run test-alert` sends one message.
 3. Ask the user to store the file on GitHub with `gh secret set FLOWSTACK_VALUES < .env`. It replaces the whole list, so keep `.env` complete. Then push, or `gh run rerun <id>`.
 

@@ -2,9 +2,11 @@
 import { tradingUnavailable } from './account';
 import { readApiWallet, removeApiWallet, safeMessage, saveApiWallet, savedApiWallet, type ApiWallet } from './api-wallet';
 import { formatPrice, readNumber } from './format';
-import type { Market } from './hyperliquid';
+import { fetchLeverage, type Leverage, type Market } from './hyperliquid';
+import { within } from './pause';
 import { notice, RowList, type Row } from './row-list';
 import type { NewOrder } from './signing-client';
+import { orderOnce } from './steady-clicks';
 import { account, desk, onTradingChange } from './trading';
 import { onOrderAnswered } from './unanswered-orders';
 
@@ -21,6 +23,15 @@ const withoutRoundingError = (size: number) => Number(size.toPrecision(12));
 /** The client moves a coin to the end of its list when it fills. Here every row keeps its place, so that nobody closes the wrong one. */
 const byKey = (a: Row, b: Row) => a.key < b.key ? -1 : 1;
 
+function describeLeverage({ coin, maxLeverage }: Market, { value, type }: Leverage) {
+  const part = 100 / value;
+  // Hyperliquid closes a position when half of the margin at the highest leverage is left.
+  const closing = `${Number((part - 50 / maxLeverage).toFixed(1))}%`;
+  return `${coin} has ${value}x leverage on this account: an order of $100 holds ${usd(part)} of your balance. ` + (type === 'cross'
+    ? `A move of about ${Number(part.toFixed(1))}% against you loses that, and a bigger one takes from the rest. If the order uses your whole balance, Hyperliquid closes it at about ${closing}.`
+    : `Hyperliquid closes the position at a move of about ${closing} against you, and then at least half of that is lost.`);
+}
+
 export class TradePanel {
   private market?: Market;
   /** The key that connected last, for "Connect again". Gone after a reload, unless the trader had it remembered. */
@@ -30,6 +41,12 @@ export class TradePanel {
   private isWaking = false;
   /** When the ticket last sent an order. */
   private sentAt = -Infinity;
+  /** The one of the selected coin. Undefined until Hyperliquid has said it. */
+  private leverage?: Leverage;
+  /** The account and the coin that it was read for. Another one makes `render` read it. */
+  private leverageOf = '';
+  /** The last question about it, for an order that comes before the answer. An older one does not count. */
+  private leverageReading: Promise<Leverage | undefined> = Promise.resolve(undefined);
   private isAvailable = !tradingUnavailable();
   private requests = new RowList($('requests'));
   private positions = new RowList($('positions'));
@@ -74,6 +91,10 @@ export class TradePanel {
     $('ticket').onsubmit = event => event.preventDefault();
     $('buy').onclick = () => this.place('buy');
     $('sell').onclick = () => this.place('sell');
+    const lower = $<HTMLButtonElement>('set-1x');
+    lower.onclick = () => orderOnce(lower, () => this.lowerLeverage());
+    // The trader may have changed it at Hyperliquid meanwhile.
+    document.addEventListener('visibilitychange', () => this.readLeverageAgain());
     $('ticket').oninput = () => this.queueRender();
     // Leaving now would lose sight of an order that has no answer yet.
     addEventListener('beforeunload', event => { if (desk.hasOpenQuestions) event.preventDefault(); });
@@ -87,7 +108,15 @@ export class TradePanel {
   /** Call this when the selected market or its price changes, or when prices stop. Without a market, for example a delisted one, nobody can order. */
   showMarket(market?: Market) {
     // A size meant for one coin must not end up in an order for another.
-    if (market?.coin !== this.market?.coin) for (const name of ['size', 'price']) this.input('ticket', name).value = '';
+    if (market?.coin !== this.market?.coin) {
+      for (const name of ['size', 'price']) this.input('ticket', name).value = '';
+      [this.leverageOf, this.leverageReading] = ['', Promise.resolve(undefined)];
+      if (market) {
+        $('buy').textContent = `Buy ${market.coin}`;
+        $('sell').textContent = `Sell ${market.coin}`;
+        $('size-label').textContent = `Size in ${market.coin}, from $10, in steps of ${Number(`1e-${market.sizeDecimals}`)}`;
+      }
+    }
     this.market = market;
     this.queueRender();
   }
@@ -144,10 +173,49 @@ export class TradePanel {
     const reason = desk.blocked(coin) ?? problem ?? desk.problemWith(order);
     if (reason) return notice(reason);
     this.problem = '';
-    void desk.place(order, `${side === 'buy' ? 'Buy' : 'Sell'} ${size} ${coin} ${type === 'limit' ? `at ${price}` : 'at market'}`, { isClick: true });
+    void desk.place(order, `${side === 'buy' ? 'Buy' : 'Sell'} ${size} ${coin} ${type === 'limit' ? `at ${price}` : 'at market'}`, { isClick: true, leverage: this.leverageReading });
     this.sentAt = performance.now();
     // So that a second click cannot repeat the order.
     this.input('ticket', 'size').value = '';
+  }
+
+  private readLeverage(address: string, market: Market) {
+    this.leverage = undefined;
+    $('leverage').textContent = `Reading the leverage of ${market.coin} on this account.`;
+    const reading = this.leverageReading = fetchLeverage(address, market.coin).catch(() => undefined);
+    void reading.then(leverage => {
+      if (reading !== this.leverageReading) return;
+      this.leverage = leverage;
+      $('leverage').textContent = leverage ? describeLeverage(market, leverage)
+        : `Hyperliquid did not say which leverage ${market.coin} has on this account. An order can hold more or less of your balance than you expect. This page asks again every 10 seconds.`;
+      this.queueRender();
+      if (!leverage) setTimeout(() => { if (reading === this.leverageReading) this.readLeverageAgain(); }, 10_000);
+    });
+  }
+
+  private readLeverageAgain() {
+    this.leverageOf = '';
+    this.queueRender();
+  }
+
+  /** Only for the trader's own click: it also counts for an open position, and wherever else this account trades. */
+  private async lowerLeverage() {
+    const { address, exchange } = account;
+    const [shown, coin] = [this.leverage, this.market?.coin ?? ''];
+    const symbol = desk.symbol(coin);
+    if (!this.canTrade() || !symbol || !shown) return;
+    this.problem = '';
+    try {
+      const real = await within(fetchLeverage(address!, coin), 5_000, 'Hyperliquid did not confirm the leverage. Press again.');
+      if (real.value !== shown.value || real.type !== shown.type) throw new Error('It was another one by now. Look at the new one, and press again if you still want to.');
+      // The client would sign its own margin type with it, and switch the coin to that.
+      const known = exchange!.store.fetchedLeverage?.[symbol]?.marginType;
+      if (known !== real.type) throw new Error('This page is not sure about the margin type, which may have been changed elsewhere. Reload the page, connect, and press again.');
+      await within(exchange!.setLeverage(symbol, 1), 10_000, 'No answer in time, so it may still change.');
+    } catch (error) {
+      this.problem = `The leverage of ${symbol} was not changed, as far as this page knows. ${safeMessage(error)}`;
+    }
+    this.readLeverageAgain();
   }
 
   private readTicket() {
@@ -205,17 +273,31 @@ export class TradePanel {
         { label: request.state === 'unknown' ? 'I checked it' : 'Dismiss', run: () => desk.dismiss(request) },
       ],
     })));
-    if (!exchange) return;
+    if (!exchange) {
+      // The next account can have another one.
+      [this.leverageOf, this.leverage, this.leverageReading] = ['', undefined, Promise.resolve(undefined)];
+      $('leverage').textContent = '';
+      return;
+    }
 
-    const { type, size, price, problem } = this.readTicket();
+    const { type, size, price, reduceOnly, problem } = this.readTicket();
     const { store } = exchange;
+    const { coin = '' } = this.market ?? {};
     $('limit-price').hidden = type !== 'limit';
-    const blocked = desk.blocked(this.market?.coin ?? '');
+    const blocked = desk.blocked(coin);
     const last = desk.requests.find(({ purpose }) => purpose === 'ticket');
+    // An order may just have been refused because of another leverage.
+    const leverageOf = `${account.address} ${coin} ${last?.state === 'notSent' ? last.id : ''}`;
+    if (!isConnected) this.leverageOf = '';
+    else if (this.market && leverageOf !== this.leverageOf) {
+      this.leverageOf = leverageOf;
+      this.readLeverage(account.address!, this.market);
+    }
     for (const button of $('ticket').querySelectorAll('button')) button.disabled = !isConnected || !!blocked || desk.isBusy('ticket');
+    $<HTMLButtonElement>('set-1x').disabled ||= !this.leverage || this.leverage.value <= 1;
     const value = size * (type === 'limit' ? price : this.market?.price ?? NaN);
     $('ticket-note').textContent = desk.isBusy('ticket') ? 'The last order has no clear answer yet. See below.'
-      : status === 'waking' ? ASLEEP : !isConnected ? 'You can trade once the connection is back.' : blocked ?? problem ?? (value > 0 ? `${size} ${this.market?.coin} is about ${usd(value)}. This is a real order.`
+      : status === 'waking' ? ASLEEP : !isConnected ? 'You can trade once the connection is back.' : blocked ?? problem ?? (value > 0 ? `${size} ${coin} is about ${usd(value)}${!reduceOnly && store.loaded.balance && value > store.balance.total ? `, more than your whole balance of ${usd(store.balance.total)}, so you would trade with borrowed money` : ''}. This is a real order.`
         : last ? `${last.title}. ${last.message}` : 'This places real orders.');
     if (status === 'waking') {
       // The old rows stay in place until the new ones are there, so that nothing moves.

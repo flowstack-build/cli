@@ -24,11 +24,27 @@ let candleRequest = new AbortController();
 let volatilityRequest = new AbortController();
 
 const chart = new CandleChart($('chart'));
+/** Whether the trader went from the order ticket to the list, and so wants to get back there. */
+let isFromTicket = false;
 const list = new MarketList($('market-list'), next => {
   selectMarket(next);
   // At once: a smooth scroll would pass the trading buttons under a finger that taps twice.
-  window.scrollTo(0, 0);
+  if (isFromTicket) {
+    $('trade').scrollIntoView();
+    holdTicket();
+  } else window.scrollTo(0, 0);
+  isFromTicket = false;
 });
+$('other-coin').onclick = () => { isFromTicket = true; };
+$('all-markets').onclick = () => { isFromTicket = false; };
+$('to-ticket').onclick = holdTicket;
+
+/** The second tap of a finger must not press a trading button that has just come under it. */
+function holdTicket() {
+  $('trade').inert = true;
+  setTimeout(() => { $('trade').inert = false; }, 1_000);
+}
+
 const trade = new TradePanel();
 
 /** Shows a loading, empty or error message in place. Pass `retry` to add a button, or no text to clear it. */

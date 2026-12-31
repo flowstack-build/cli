@@ -5,7 +5,10 @@ export const MARKETS = ['BTC/USD', 'ETH/USD', 'SOL/USD'];
 /** Play money for each market, from its first run on. The bot spends all of it when it buys. */
 export const START_BALANCE = 10_000;
 
-/** What the exchange takes of every order: 0.8 % at Kraken for accounts with little volume (December 2026). */
+/**
+ * What the exchange takes of every order: 0.8 % at Kraken for accounts with little volume (December 2026). Set here what yours takes of a market order.
+ * A trade wins only if the price rises by more than FEE and SLIPPAGE twice, for buying and for selling: 1.7 % with these.
+ */
 export const FEE = 0.008;
 /** How much worse than the price of the candle a real order would fill. */
 export const SLIPPAGE = 0.0005;

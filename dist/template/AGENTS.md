@@ -90,6 +90,10 @@ Everything comes from Hyperliquid's public API, straight from the browser, with 
 - Subscribe only to coins that `fetchMarkets()` returned. An unknown coin makes Hyperliquid close the whole connection.
 - For more over HTTP, add a function next to `fetchMarkets()` that calls `info()`, such as with `{ type: 'clearinghouseState', user }`
   for the positions of another wallet.
+- For "won or lost today", show the last value of `pnlHistory` in the entry `day` of `{ type: 'portfolio', user }`, and call it "about the
+  last 24 hours": it covers 24 to 26. It is Hyperliquid's own number, with fees, funding, open positions and coins held in spot. Since midnight it cannot be known
+  exactly, because that history has a point only every hour or two. Never add up `closedPnl` of fills: it counts from the
+  entry, however old, without fees and what is still open, and one answer holds only 2,000 fills.
 - Hyperliquid allows each IP address 1,200 points a minute, and history costs 20 or more per market. Load it a few markets
   at a time, only for what is on screen, and keep it in `localStorage`.
 
@@ -167,12 +171,16 @@ These rules are for every change. Code that orders without a click has [more of 
   last price. A market order can fill up to 5% away from the mark price. Keep the text that says so by the ticket.
 - Place orders on a click, never on Enter, and clear the size after sending. Read typed numbers with `readNumber()`, from fields of
   type `text`, never `number`: the mouse wheel changes those.
-- Hyperliquid keeps a leverage for each coin, and it can change elsewhere. In an app with a control for it, show what
-  `fetchLeverage(account.address, 'BTC')` from `src/hyperliquid.ts` answers, and give that to each order, `{ isClick: true, leverage: 5 }`:
-  if it is another one by then, nothing is sent. Read it at the start and after every order on the page, also one that was refused and
-  those of the ticket: `onTradingChange` runs then, with a new `state` in `desk.requests`. Only after the trader has moved the
-  control, call `within(account.exchange.setLeverage(symbol, 5), 10_000, 'No answer in time.')`. If that throws, read it again. The
-  most is `maxLeverage` in the answer that `fetchMarkets()` reads. It counts for an open position too: say so next to the control.
+- To keep the size after an order, for the next one, change `src/trade-panel.ts` so: `place()` returns the promise of `desk.place()`, both
+  buttons call it as `$('buy').onclick = () => orderOnce($('buy'), () => this.place('buy'))`, and only then remove the line that clears the size.
+  Quick taps on Buy and Sell in turn then send one order of each. The note under the buttons shows the worth of the next order, so
+  point to the list of sent orders below for the result.
+- Hyperliquid keeps a leverage for each coin, mostly 3x to 20x on a new account, and it can change elsewhere. The ticket shows it, says
+  what it means, and gives it to each order, `{ isClick: true, leverage: 5 }`: if it is another one by then, nothing is sent, unless the
+  order only makes a position smaller. Keep that, and do the same in your own forms: give the promise of `fetchLeverage(account.address, 'BTC')`,
+  so that the margin type is compared too. Read it again after every order that was not sent. Never change it without a click such
+  as "Set to 1x". For another control, copy `lowerLeverage()` in `src/trade-panel.ts`: the client signs with the margin type that it last
+  heard. The most is a market's `maxLeverage`. It counts for open positions and orders too: say so there.
 - A button that shows a price, such as a row of an order book, must order at the price that the trader saw: keep it in a
   variable on `pointerdown`, and use that one in `click`.
 - Keep Buy and Sell in place: add new rows and messages below them, give everything above them a fixed height, and never
@@ -186,9 +194,10 @@ These rules are for every change. Code that orders without a click has [more of 
 - Any script in the page can read that key. Put text from outside, such as a trader's name, on the page only with
   `textContent`, never with `innerHTML`. Add no scripts of others, such as analytics or ads.
 - Only ever ask for an API wallet, which cannot withdraw. Never a main wallet's key or a seed phrase.
-- Every order that fills costs a trading fee of 0.01% of its value, opening and closing, on top of
-  Hyperliquid's own fee. Keep the amount and the approval link by the ticket. Until the trader's main wallet has approved
-  it once, Hyperliquid refuses orders that open or grow a position with "Builder fee has not been approved.". Closing works.
+- Tealstreet runs the service that passes the orders to Hyperliquid and keeps positions and balance up to date. For this it charges
+  0.01% of what fills, opening and closing, on top of Hyperliquid's own fee. Keep that text, the approval link and what happens if the
+  trader declines by the ticket. Until the trader's main wallet has approved it once, Hyperliquid refuses orders that open or grow a
+  position with "Builder fee has not been approved.". Closing works.
 - The app trades perpetuals only. `balance` also counts spot coins if the trader's Hyperliquid account is in unified mode.
 - Orders are real. There is no test mode, and trading does not work on localhost: push a branch and use its preview.
 

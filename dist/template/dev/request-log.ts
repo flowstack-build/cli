@@ -259,6 +259,23 @@ function sendWithAnswer(response, log, env) {
 const RETRY = 30000;
 let outsideEnv;
 let outsideTimer;
+/** The lines of requests that have not left yet, and what lets those go at once that wait for more lines. */
+const leaving = new Set();
+const pauses = new Set();
+const pauseForMore = ms => new Promise(resolve => {
+  const go = () => { pauses.delete(go); resolve(); };
+  pauses.add(go);
+  wait(ms).then(go);
+});
+/**
+ * For a server that ends: sends all lines of now, and waits until the log has them, for so many ms at most. Not those that come meanwhile, because a bot that logs again and again
+ * would otherwise use up all of the time.
+ */
+export async function sendLastLines(ms) {
+  const sent = [...leaving];
+  for (const go of pauses) go();
+  await Promise.race([Promise.all(sent).then(sendOutside), wait(ms)]);
+}
 export function logOutside(env) {
   outsideEnv = env;
   outsideTimer = undefined;
@@ -399,7 +416,10 @@ export function withLog(request, { pathname }, env, ctx, answer) {
   log.flush = () => {
     if (isWaiting) return;
     const after = pause;
-    waitUntil(Promise.race([Promise.race([finished, wait(10000)]).then(() => wait(after)), ending]).then(() => { isWaiting = false; return send(log, env); }));
+    const sent = Promise.race([Promise.race([finished, wait(10000)]).then(() => pauseForMore(after)), ending]).then(() => { isWaiting = false; return send(log, env); });
+    // Elsewhere, Cloudflare can end a request before its lines have left, and nothing would take them out again.
+    if (log.goesOn) leaving.add(sent);
+    waitUntil(sent.finally(() => leaving.delete(sent)));
     isWaiting = true;
     pause = 10000;
   };

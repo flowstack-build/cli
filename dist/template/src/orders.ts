@@ -3,7 +3,7 @@ import { safeMessage } from './api-wallet';
 import type { TradingAccount } from './account';
 import { priceDecimals } from './format';
 import { describe, describePage, difference, HoldingsReader, isSame, MOMENT } from './holdings';
-import { fetchLeverage, type Market } from './hyperliquid';
+import { fetchLeverage, type Leverage, type Market } from './hyperliquid';
 import { within } from './pause';
 import type { Exchange, NewOrder, Order, OrderError, Position } from './signing-client';
 import { forgetOrder, rememberOrder, unansweredOrders, type UnansweredOrder } from './unanswered-orders';
@@ -32,8 +32,8 @@ export type RequestState = 'pending' | 'confirmed' | 'rejected' | 'notSent' | 'u
 /** Say who wants the order: a trader's own click, or code, whose `signal` calls it off until the moment it is sent. */
 export type PlaceOptions = {
   purpose?: string;
-  /** The leverage that the page shows. If Hyperliquid has another one by now, an order that opens a position is not sent. */
-  leverage?: number;
+  /** What the page shows, or is still reading. An order that opens or grows a position is not sent if Hyperliquid has another one by now. */
+  leverage?: number | Promise<Leverage | undefined>;
   /** Runs right before the order is sent, to save its ID. If it throws, nothing is sent. */
   beforeSend?: (clientOrderId: string) => void;
 } & ({ isClick: true; signal?: AbortSignal } | { isClick?: false; signal: AbortSignal });
@@ -195,10 +195,7 @@ export class OrderDesk {
     let clientOrderId: string;
     const wanted = order;
     try {
-      if (leverage !== undefined && !order.reduceOnly) {
-        const real = await fetchLeverage(address, this.market(order.symbol)?.coin ?? '');
-        if (real !== leverage) throw new Error(`Hyperliquid has ${real}x for ${order.symbol}, and this page showed ${leverage}x.`);
-      }
+      if (leverage !== undefined && !order.reduceOnly && !this.onlyShrinks(order)) await this.checkLeverage(address, order.symbol, leverage, isClick);
       // The next price is usually there within a second.
       for (let i = 0; order.type === 'market' && this.account.hasOldPrices && !signal?.aborted; i++) {
         if (i === 30) throw new Error('The last price is some seconds old. Try again.');
@@ -236,6 +233,24 @@ export class OrderDesk {
     });
     if (request.state === 'unknown') await Promise.race([request.check(), new Promise(done => setTimeout(done, CHECK_TIMEOUT))]);
     return request;
+  }
+
+  /** Whether an order is no larger than the position that it is against. Whoever wants out must not be stopped by a leverage. */
+  private onlyShrinks({ symbol, side, amount }: NewOrder): boolean {
+    return !!this.account.exchange?.store.positions.some(held => held.symbol === symbol && (held.side === 'long') === (side === 'sell') && amount <= held.contracts);
+  }
+
+  /** Throws if Hyperliquid has another leverage or margin type than the page showed. */
+  private async checkLeverage(address: string, symbol: string, leverage: number | Promise<Leverage | undefined>, isClick?: boolean) {
+    const question = fetchLeverage(address, this.market(symbol)?.coin ?? '');
+    // A click waits only a second, because a late order can get a worse price.
+    const inTime = <T>(answer: Promise<T>) => isClick ? within(answer, 1_000, '').catch(() => undefined) : answer;
+    const [shown, real] = await Promise.all([typeof leverage === 'number' ? { value: leverage, type: undefined } : inTime(leverage), inTime(question)]);
+    // With cross margin, the whole balance is at stake at any leverage. So a missing answer is no reason to miss a trade.
+    if (!real && shown?.type === 'cross') return;
+    if (!shown || !real) throw new Error('Hyperliquid did not confirm the leverage. Press again.');
+    const named = ({ value, type }: { value: number; type?: string }) => `${value}x${shown.type ? ` with ${type} margin` : ''}`;
+    if (named(real) !== named(shown)) throw new Error(`Hyperliquid has ${named(real)} for ${symbol}, and this page showed ${named(shown)}. Check the leverage and try again.`);
   }
 
   /**

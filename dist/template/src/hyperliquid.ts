@@ -17,6 +17,7 @@ export interface MarketStats {
 export interface Market extends MarketStats {
   coin: string;
   sizeDecimals: number;
+  maxLeverage: number;
 }
 
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume: number }
@@ -76,12 +77,13 @@ export async function fetchFills(address: string, startTime: number): Promise<Fi
 
 /** Every perpetual that is currently listed, highest 24-hour volume first. */
 export async function fetchMarkets(signal?: AbortSignal): Promise<Market[]> {
-  type Listing = { name: string; szDecimals: number; isDelisted?: boolean };
+  type Listing = { name: string; szDecimals: number; maxLeverage: number; isDelisted?: boolean };
   const [{ universe }, stats] = await info<[{ universe: Listing[] }, RawStats[]]>({ type: 'metaAndAssetCtxs' }, signal);
   return universe
     .map((listing, i) => ({
       coin: listing.name,
       sizeDecimals: listing.szDecimals,
+      maxLeverage: listing.maxLeverage,
       isDelisted: listing.isDelisted,
       ...readStats(stats[i]),
     }))
@@ -116,10 +118,13 @@ export async function fetchHoldings(address: string): Promise<Holdings> {
   };
 }
 
+/** With `cross`, a loss can take the whole balance, and with `isolated` only what the position holds of it. */
+export interface Leverage { value: number; type: 'cross' | 'isolated' }
+
 /** The leverage that Hyperliquid has for a coin right now, such as 20. It counts for every order, and can be changed elsewhere. */
-export async function fetchLeverage(address: string, coin: string): Promise<number> {
-  const { leverage } = await info<{ leverage: { value: number } }>({ type: 'activeAssetData', user: address, coin });
-  return leverage.value;
+export async function fetchLeverage(address: string, coin: string): Promise<Leverage> {
+  const { leverage } = await info<{ leverage: Leverage }>({ type: 'activeAssetData', user: address, coin });
+  return leverage;
 }
 
 /** Candles from `startTime` (milliseconds) until now, oldest first. Hyperliquid keeps the latest 5,000 per interval. */

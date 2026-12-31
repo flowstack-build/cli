@@ -42,7 +42,7 @@
     const find = id => document.getElementById(id);
     const money = value => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
     const number = value => value.toLocaleString('en-US', { maximumSignificantDigits: 6 });
-    const percent = value => `${Number((value * 100).toFixed(3))} %`;
+    const percent = value => `${Number((value * 100).toFixed(3))}\u00a0%`;
     const time = value => value ? new Date(value).toLocaleString('en-GB', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'never';
 
     function fill(id, heads, rows, empty) {
@@ -63,12 +63,13 @@
       find('start').textContent = `began with ${money(start)}`;
       find('result').textContent = `${money(balance - start)} (${percent(balance / start - 1)})`;
       find('fees').textContent = money(totals.fees);
-      find('costs').textContent = `in ${totals.trades} trades. An order now costs ${percent(fee)}, at a price ${percent(slippage)} worse than the candle's`;
+      find('costs').textContent = `in ${totals.trades} ${totals.trades === 1 ? 'trade' : 'trades'}. An order now costs ${percent(fee)}, at a price ${percent(slippage)} worse than the candle's`;
       find('last-run').textContent = time(lastRun?.time);
       find('alerts').textContent = !alerts.service ? 'no alerts set up' : !isLive ? 'only the live app sends alerts' : `alerts to ${alerts.service}, ${alerts.waiting} waiting`;
       find('preview').hidden = isLive;
       say([
         lastRun?.failed && `The last run failed for ${lastRun.failed}. The app's log says why, and the next run catches up.`,
+        alerts.failed > 0 && `The last alert to ${alerts.service} could not be sent. The app's log says why, and the next run tries it again.`,
         isLive && !(now - lastRun?.time < 180_000) && 'The bot has not run in the last three minutes. A new app needs some minutes for its first run.',
       ].filter(Boolean).join(' '));
       fill('markets', ['Market', 'Worth', 'Holds', 'Last price'], accounts.map(account => [account.market, money(worth(account)),
