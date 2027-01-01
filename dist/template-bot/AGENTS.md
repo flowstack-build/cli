@@ -57,6 +57,7 @@ changes in `bot.js` or `kraken.js`. Then change the test with them, in the same 
 - **A candle trades once, and trades, play money and the last candle are saved together.** Keep all of that in the one `db.transaction()` in `bot.js`,
   read the last candle inside it, and never `await` in it. Two runs can come at the same time, and a run can break off anywhere.
 - **Never make up a price.** If Kraken does not answer, the run fails, the page says so, and the next run catches up. No default, no last price, no sample data.
+- **After HTTP 429, let the run fail too,** and never ask again in the same minute. Exchanges count per minute, and the next run starts with a new one: https://flowstack.build/docs/api-routes.md
 - **Do the whole work before the answer** of `/api/run`, and in less than 30 seconds. No `setInterval` for the bot: the server does not stay on.
 - Keep the check of `CRON_SECRET`. Flowstack sets the value and sends it. The answer to others never says more than "Unauthorized".
 - Keep "play money" on the page and in the alerts, and what the bot missed. Put text on the page only with `textContent`.

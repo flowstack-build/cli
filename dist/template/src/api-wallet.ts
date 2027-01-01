@@ -66,6 +66,24 @@ export function removeApiWallet() {
   try { localStorage.removeItem(STORAGE_KEY); } catch { /* Storage is blocked, so nothing was saved. */ }
 }
 
+const LAST_APPROVED = 'hyperliquid-last-api-wallet';
+/**
+ * Keeps the public address after the key has ended, so that this app knows its own API wallet again under another name. Hyperliquid
+ * tells everybody which account it belongs to. So it stays only where the trader lets this browser keep the key too.
+ */
+export function rememberApproved({ address }: ApiWallet) {
+  try { localStorage.setItem(LAST_APPROVED, address); } catch { /* Storage is blocked. Then the trader chooses again. */ }
+}
+export function isLastApproved({ address }: { address: string }): boolean {
+  try { return localStorage.getItem(LAST_APPROVED) === address.toLowerCase(); } catch { return false; }
+}
+
+/** When the trader wants nothing to stay in this browser. */
+export function removeEverything() {
+  removeApiWallet();
+  try { localStorage.removeItem(LAST_APPROVED); } catch { /* See above. */ }
+}
+
 /** An error's text without the private key, in case a library put it there. */
 export function safeMessage(error: unknown): string {
   let text = error instanceof Error ? error.message : String(error);

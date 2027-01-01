@@ -1,6 +1,6 @@
 // The trading part of the page: connect an API wallet, place an order, and manage positions and open orders.
 import { tradingUnavailable } from './account';
-import { ENDED, hasEnded, readApiWallet, removeApiWallet, safeMessage, saveApiWallet, savedApiWallet, type ApiWallet } from './api-wallet';
+import { ENDED, hasEnded, readApiWallet, rememberApproved, removeApiWallet, removeEverything, safeMessage, saveApiWallet, savedApiWallet, type ApiWallet } from './api-wallet';
 import { ConnectWallet } from './connect-wallet';
 import { formatPrice, readNumber, shortAddress } from './format';
 import { fetchLeverage, fetchSpotOnly, type Leverage, type Market } from './hyperliquid';
@@ -86,7 +86,7 @@ export class TradePanel {
       try {
         const wallet = readApiWallet(this.input('connect', 'account').value, key.value);
         const remember = this.input('connect', 'remember').checked;
-        if (!remember) removeApiWallet();
+        if (!remember) removeEverything();
         void this.connect(wallet, remember);
       } catch (error) {
         key.value = '';
@@ -98,7 +98,7 @@ export class TradePanel {
     this.otherTabs = new BroadcastChannel(OTHER_TABS);
     this.otherTabs.onmessage = () => this.disconnect(account.status === 'disconnected' ? undefined : 'Disconnected in another tab.');
     $('disconnect').onclick = () => {
-      removeApiWallet();
+      removeEverything();
       this.otherTabs?.postMessage('');
       this.disconnect();
     };
@@ -169,10 +169,13 @@ export class TradePanel {
   /** An API wallet that this page has just made. It is kept first, because nobody else has its key. */
   private async connectNew(wallet: ApiWallet, isKept: boolean) {
     this.wallet = wallet;
-    removeApiWallet();
+    removeEverything();
     let problem = '';
     try {
-      if (isKept) saveApiWallet(wallet);
+      if (isKept) {
+        saveApiWallet(wallet);
+        rememberApproved(wallet);
+      }
     } catch {
       problem = 'This browser blocks saving, so the connection lasts only until you close or reload this page.';
     }

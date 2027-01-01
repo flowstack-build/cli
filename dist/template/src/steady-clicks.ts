@@ -17,20 +17,33 @@ interface Place { left: number; right: number; top: number; bottom: number }
 /** A key that is held down is one press, not one click after the other. */
 const ignoreRepeat = (event: KeyboardEvent) => { if (event.repeat) event.preventDefault(); };
 
+const rest = async (ms: number) => { for (const end = now() + ms; now() < end;) await new Promise(done => setTimeout(done, 100)); };
+
+const works = { open: 0, justEnded: 0 };
+/** What became of the last click that started its work, in words for the trader, or undefined if its work ended a while ago. */
+export const lastWork = () => works.open ? 'is still being worked on' : works.justEnded ? 'has just been handled' : undefined;
+
 /**
  * Runs the work of a click that orders, unless this button's last click still has work to do: until all of it is over, also
  * with an error, and a second after that. So the second click of a double click never repeats an order. The button must stay
  * the same element: one that is drawn anew knows nothing of the last click. Until then it is `aria-disabled` and looks
- * disabled, also when the page sets `disabled` for reasons of its own.
+ * disabled, also when the page sets `disabled` for reasons of its own. Without `work`, the button only rests for that second.
  */
-export async function orderOnce(button: HTMLButtonElement, work: () => unknown) {
+export async function orderOnce(button: HTMLButtonElement, work?: () => unknown) {
   if (button.ariaDisabled) return;
   button.ariaDisabled = 'true';
   button.addEventListener('keydown', ignoreRepeat);
+  if (work) works.open++;
   try {
-    await work();
+    await work?.();
   } finally {
-    for (const end = now() + MOMENT; now() < end;) await new Promise(done => setTimeout(done, 100));
+    if (work) {
+      works.open--;
+      works.justEnded++;
+      // The answer can move buttons for a second, and then they take no click for another one.
+      void rest(2 * MOMENT).then(() => { works.justEnded--; });
+    }
+    await rest(MOMENT);
     button.ariaDisabled = null;
   }
 }

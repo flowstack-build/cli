@@ -69,7 +69,7 @@
       find('alerts').textContent = !alerts.service ? 'no alerts set up' : !isLive ? 'only the live app sends alerts' : `alerts to ${alerts.service}, ${alerts.waiting} waiting`;
       find('preview').hidden = isLive;
       // Without a job in vercel.json, nobody expects a run. With one, a run that is missing is a problem.
-      const isOff = isLive && !hasJob;
+      const isOff = !hasJob;
       find('off').hidden = !isOff;
       find('off').textContent = `The bot is switched off: vercel.json has no job for it. ${lastRun ? `Its last run was on ${time(lastRun.time)}.` : 'It has never run.'}`;
       say([

@@ -64,8 +64,7 @@ If `git remote` prints `origin`, the app has its repository already. Then put ne
 | `.github/workflows/flowstack.yml` | Deploys every push, passes on the [keys and settings](#keys-and-settings-for-api-routes), and removes a branch's preview when the branch is deleted. Edit it only for [a server or a database](#a-server-of-the-apps-own). |
 | `.env` | [Keys and settings](#keys-and-settings-for-api-routes). Create it when you need it. Git ignores it. |
 
-There is no UI framework. If the app outgrows plain TypeScript, add one through
-its Vite plugin and keep the build output in `dist/`.
+There is no UI framework. If the app outgrows plain TypeScript, add one through its Vite plugin and keep the build output in `dist/`.
 
 Write every file name with its exact capitals: on a Mac or on Windows, `Style.css` also finds `style.css`, but the deploy runs
 on Linux. To change capitals, use `git mv`, and for a folder use it twice, through another name.
@@ -84,9 +83,8 @@ Everything comes from Hyperliquid's public API, straight from the browser, with 
 - After a reconnect, the stream sends only what is new. In `showStatus()`, clear every panel and load its
   history again, as it does for the chart. Otherwise old numbers look live, and history has a hole.
 - `bbo`, `trades` and `candle` come only when something changes. On a quiet market, the first can take minutes.
-- `trades` starts with the last 30, oldest first, and again after every reconnect. On a quiet market they can
-  be a day old, so show each trade's time. Count or alert only on trades with a later `time` than the last one
-  in a panel's first message, and never compare it with the device's clock.
+- `trades` starts with the last 30, oldest first, and again after every reconnect. On a quiet market they can be a day old, so show each trade's time.
+  Count or alert only on trades with a later `time` than the last one in a panel's first message, and never compare it with the device's clock.
 - For a price alert, use `activeAssetCtx` or `bbo` of that market, not `allMids`. Fire once when the price
   crosses the level, and say on the page that it works only while the page is open.
 - Subscribe only to coins that `fetchMarkets()` returned. An unknown coin makes Hyperliquid close the whole connection.
@@ -103,9 +101,8 @@ Hyperliquid's reference: https://hyperliquid.gitbook.io/hyperliquid-docs/for-dev
 
 ## Trading
 
-The trader connects a wallet and signs twice: for the fee, and for an API wallet that the page has just made. That is a second key,
-which can trade for the account but not withdraw. It stays in the page and signs every order there. Tealstreet's server keeps orders,
-positions and balance live.
+The trader connects a wallet and signs twice: for the fee, and for an API wallet that the page has just made. That is a second key, which can trade for the
+account but not withdraw. It stays in the page and signs every order there. Tealstreet's server keeps orders, positions and balance live.
 
 Build on the code below, and never write your own signing or order requests.
 
@@ -142,16 +139,14 @@ These rules are for every change. Code that orders without a click has [more of 
 - Say at once what a click waits for, also while a bot is stopped, in an element that nothing else writes to.
 - **Show every list with trading buttons through a `RowList`**, because rows move under a finger. It ignores a click on a
   button that has not been at that spot for a second, says so, and does `orderOnce` for every action.
-- **Closing asks first, and so does cancelling a stop or a take-profit.** Keep that in your own lists with `ask`, as `render()`
-  in `src/trade-panel.ts` does. Name the coin, the side and the size in it, and close a copy, `{ ...position }`, because the
-  client changes its own. The question goes away when its text changes, so never put a live number in it. If the owner wants
-  no question, leave it out, tell them what a wrong tap costs, and keep the `RowList`.
+- **Closing asks first, and so does cancelling a stop or a take-profit.** Keep that in your own lists with `ask`, as `render()` in `src/trade-panel.ts` does.
+  Name the coin, the side and the size in it, and close a copy, `{ ...position }`, because the client changes its own. The question goes away when its text
+  changes, so never put a live number in it. If the owner wants no question, leave it out, tell them what a wrong tap costs, and keep the `RowList`.
 - Give every action of a row a different `label` that never changes, so without a number.
 - Show each request with its `message`. An order is placed only once its state is `confirmed`:
-  - `confirmed`: accepted, not filled. Even a market order can fill in part, also one that closes: its `message` says so.
-    So never write "closed", "done" or "all" for it. Read what the trader holds from `positions` and `orders`, again on every
-    change, and skip orders with the status `creating`. After closing several positions, name those that are still there, and
-    look again once every request has an answer: a buy on its way can open one later.
+  - `confirmed`: accepted, not filled. Even a market order can fill in part, also one that closes: its `message` says so. So never write "closed", "done" or
+    "all" for it. Read what the trader holds from `positions` and `orders`, again on every change, and skip orders with the status `creating`. After closing
+    several positions, name those that are still there, and look again once every request has an answer: a buy on its way can open one later.
   - `rejected`: the exchange refused it. A cancel is `rejected` if the order had already filled. `notSent`: it did not leave
     the page. If the trading server was out of reach, `account.cannotSend` is true until the next order or cancel is answered.
   - `unknown`: no answer came, and the order may exist. Never send it again by yourself: offer `check()` and let the trader decide.
@@ -169,9 +164,25 @@ These rules are for every change. Code that orders without a click has [more of 
     ask: `Close ${desk.partOf(position, 0.5)} of ${position.symbol} ${position.side} ${position.contracts} at market?`,
     disabled: !isConnected || desk.isBusy(`close part ${position.symbol}`),
     run: () => this.canTrade() && desk.closePart(position, 0.5),
+  }, {
+    label: 'Turn around',
+    ask: `Turn ${position.symbol} ${position.side} ${position.contracts} around at market?`,
+    disabled: !isConnected || desk.isBusy(`turn ${position.symbol}`),
+    run: () => this.canTrade() && desk.place({ symbol: position.symbol, side: position.side === 'long' ? 'sell' : 'buy', type: 'market',
+      amount: 2 * position.contracts, reduceOnly: false }, `Turn ${position.symbol} ${position.side} around`, { purpose: `turn ${position.symbol}`, isClick: true, position }),
+  }, {
+    label: 'Close everything in this coin',
+    ask: `Close ${position.symbol} ${position.side} ${position.contracts} at market, and cancel the open orders that could open one again?`,
+    disabled: !isConnected || desk.isBusy(`close ${position.symbol}`),
+    run: () => this.canTrade() && Promise.all([desk.close(position), ...account.exchange!.store.orders
+      .filter(({ symbol, reduceOnly, status }) => symbol === position.symbol && !reduceOnly && status !== 'creating').map(order => desk.cancel(order))]),
   }
   ```
   For a tenth more, write "Add … to" in the question, and use `add part` and `desk.addPart(position, 0.1)`.
+  Hyperliquid cancels stop losses and take-profits, usually within seconds, once their position is closed. After turning around, count on having
+  none, and look at `orders`: limit orders in that coin can stay open. The last button does not cancel stop losses and take-profits, because they protect the rest if it
+  filled in part. A limit order that fills before its cancel leaves a position, and an order without an answer yet is not canceled. So name what is
+  still there in the coin, from `positions` and `orders`, again on every change. Practice has no stop losses, so try this on a preview.
   Never disable "Close at market" because of a part: it works at all times. Keep the list of sent orders on the page: an order without an answer
   holds up every part in its coin until the trader has pressed "I checked it" there, and for a minute after that. If it arrives even later, or two
   devices press in the same second, it counts twice. After "Close at market", it can open a position again, and one that turns it around even one of
@@ -188,10 +199,9 @@ These rules are for every change. Code that orders without a click has [more of 
   while prices are paused, and for a market that is not listed or has no price. `desk.problemWith(order)` and
   `desk.blocked(coin)` give the reason before you send. Orders that are `reduceOnly` need no live price and are rounded to
   the steps. Round other sizes with `Number(size.toFixed(prices.markets.get('BTC').sizeDecimals))`, with `prices` from `src/trading.ts`.
-- A stop loss is an order of type `stop_market`, and a take-profit one of type `take_profit_market`, with the trigger in
-  `price` and `reduceOnly: true`. One with the size of the whole position closes whatever the position is by then, and its
-  `amount` in `orders` is 0: show "whole position". It fills up to 10% away from its trigger. If the price jumps further at
-  once, the rest can stay open. Never let the page itself watch a stop: that ends when the page closes.
+- A stop loss is an order of type `stop_market`, and a take-profit one of type `take_profit_market`, with the trigger in `price` and `reduceOnly: true`. One
+  with the size of the whole position closes whatever the position is by then, and its `amount` in `orders` is 0: show "whole position". It fills up to 10% away
+  from its trigger. If the price jumps further at once, the rest can stay open. Never let the page itself watch a stop: that ends when the page closes.
 - There is no `triggerPrice`, `postOnly` or `stopLoss` field, and no way to edit an order. To replace one, cancel it, and
   send the new one only if that request is `confirmed`. Read `positions` first even then: a part may have filled.
 - A market's `price` is NaN while Hyperliquid has none and after a reconnect. Never fall back to 0, the mark price or the
@@ -199,12 +209,11 @@ These rules are for every change. Code that orders without a click has [more of 
 - Order on a click, never on Enter, and clear the size after it. Read numbers with `readNumber()` from fields of type `text`: a mouse wheel changes `number`.
 - To keep the size after an order, change `src/trade-panel.ts` so: `place()` returns the promise of `desk.place()`, both buttons call it as
   `$('buy').onclick = () => orderOnce($('buy'), () => this.place('buy'))`, and only then remove the line that clears the size.
-- Hyperliquid keeps a leverage for each coin, mostly 3x to 20x on a new account, and it can change elsewhere. The ticket shows it, says
-  what it means, and gives it to each order, `{ isClick: true, leverage: 5 }`: if it is another one by then, nothing is sent, unless the
-  order only makes a position smaller. Keep that, and do the same in your own forms: give the promise of `fetchLeverage(account.address, 'BTC')`,
-  so that the margin type is compared too. Read it again after every order that was not sent. Never change it without a click such
-  as "Set to 1x". For another control, copy `lowerLeverage()` in `src/trade-panel.ts`: the client signs with the margin type that it last
-  heard. The most is a market's `maxLeverage`. It counts for open positions and orders too: say so there.
+- Hyperliquid keeps a leverage for each coin, mostly 3x to 20x on a new account, and it can change elsewhere. The ticket shows it, says what it means, and gives
+  it to each order, `{ isClick: true, leverage: 5 }`: if it is another one by then, nothing is sent, unless the order only makes a position smaller. Keep that,
+  and do the same in your own forms: give the promise of `fetchLeverage(account.address, 'BTC')`, so that the margin type is compared too. Read it again after
+  every order that was not sent. Never change it without a click such as "Set to 1x". For another control, copy `lowerLeverage()` in `src/trade-panel.ts`: the
+  client signs with the margin type that it last heard. The most is a market's `maxLeverage`. It counts for open positions and orders too: say so there.
 - A button that shows a price, such as a row of an order book, must order at the price that the trader saw: keep it in a
   variable on `pointerdown`, and use that one in `click`.
 - Keep Buy and Sell in place: new rows and messages go below them, all above has a fixed height, and code never scrolls smoothly.
@@ -219,8 +228,8 @@ These rules are for every change. Code that orders without a click has [more of 
   a request for that looks much the same in the wallet as the two approvals. So no login by signature, no transfer, no payment,
   no other library for wallets. If the owner wants one of these, say why this app must not have it.
 - Keep the account's address in the questions and after "Connected as", because the wallet can show another one by then.
-- Keep the sentence before each of the two signatures: what it allows, that this app's own code can read the key, and that the page
-  signs for Tealstreet's server without asking again. Ask for no main wallet's key and no seed phrase.
+- Keep the text before each of the two signatures: what it allows, that this app's own code can read the key, that the page signs for Tealstreet's server
+  without asking again, and that the wallet may warn. Never call that warning wrong. Ask for no main wallet's key and no seed phrase.
 - The key works for 30 days and then ends at Hyperliquid too. Hyperliquid limits how many API wallets an account can have, so all devices
   of a trader share this app's one, and a new connection ends the last. `apiWalletName()` gives it a name that no other app has: two apps
   with one name would end each other's keys. Never replace one without a click that names it.
@@ -234,9 +243,8 @@ These rules are for every change. Code that orders without a click has [more of 
   `npm run dev` puts `dev/practice.ts` in place of `src/signing-client.ts`: a made-up account with three positions, one of them below $10,
   at live prices. Before every push, press each trading button there twice, with each choice that the bar on top offers for the next orders, and
   again after "I checked it". Then look at the size of the position: that is where buttons order twice.
-- Practice does not prove that an order works at Hyperliquid. It has no wallets, stop losses, fees, funding or strategies, and its balance stays
-  the same. Nor can it test two tabs or a reload. So push a branch after it, and make the first real try there with a small amount. Tell the
-  owner that this is real money.
+- Practice does not prove that an order works at Hyperliquid. It has no wallets, stop losses, fees, funding or strategies, and its balance stays the same. Nor
+  can it test two tabs or a reload. So push a branch after it, and make the first real try there with a small amount. Tell the owner that this is real money.
 - Never import anything from `dev/` in `src/`, and keep the plugin `practice` in `vite.config.ts` as it is: it keeps practice out of the build.
 
 ### Orders without a click
@@ -269,19 +277,17 @@ stopButton.onclick = () => grid.stop();
 - Order only with the `bot` that `step` gets. It ends with that call, and after 30 seconds at the latest: `await` everything.
 - Decide from `held()`, `order()` and `symbols`, not from `positions`, which also has the trader's own trades and can be late.
 - The maximum is up to you: count `held()`, the open `orders` that are not reduce-only, and the order you are about to send.
-- Give every order that opens a position its `{ stop, target }`: a stop loss, a take-profit or both. `Strategy` keeps them at
-  Hyperliquid for all that the tag holds, also while `step` fails, and closes what is already past one. They usually follow a fill or
-  `bot.protect(symbol, tag, { stop, target })` within seconds, but it can take half a minute or more when Hyperliquid answers slowly,
-  an answer gets lost or the connection does, and longer while Hyperliquid refuses them. Until then the `message` says so, and it
-  watches the price itself, while the page is open and connected.
+- Give every order that opens a position its `{ stop, target }`: a stop loss, a take-profit or both. `Strategy` keeps them at Hyperliquid for all that the tag
+  holds, also while `step` fails, and closes what is already past one. They usually follow a fill or `bot.protect(symbol, tag, { stop, target })` within
+  seconds, but it can take half a minute or more when Hyperliquid answers slowly, an answer gets lost or the connection does, and longer while Hyperliquid
+  refuses them. Until then the `message` says so, and it watches the price itself, while the page is open and connected.
 - Until Hyperliquid has the stop loss for what it holds of a coin, it opens nothing more there. It cancels its open orders for that: at
   once if the stop loss is refused, after half a minute without an answer, and until then they can still fill. After a refusal it goes
   on by itself. Without an answer it waits until that comes or the trader has pressed "I checked it", also once a second one is there.
-- A stop loss, also one that filled while the page was closed, ends only its own tag: that buys nothing until the trader has pressed Stop
-  and Start. To go on, take a new tag, such as with a counter in a setting. After any other end `step` would buy again at once:
-  `bot.ended(symbol, tag)` says how it ended, 'stop loss', 'take profit', 'closed' or 'elsewhere', and all but 'closed' as soon as a part
-  is gone. So ask it before you add to a position too. With new tags, count `bot.held(symbol)` without a tag for the maximum: the rest of
-  the last tag is still there.
+- A stop loss, also one that filled while the page was closed, ends only its own tag: that buys nothing until the trader has pressed Stop and Start. To go on,
+  take a new tag, such as with a counter in a setting. After any other end `step` would buy again at once: `bot.ended(symbol, tag)` says how it ended, 'stop
+  loss', 'take profit', 'closed' or 'elsewhere', and all but 'closed' as soon as a part is gone. So ask it before you add to a position too. With new tags,
+  count `bot.held(symbol)` without a tag for the maximum: the rest of the last tag is still there.
 - So the grid above goes on buying at its other levels. One whose levels share a stop loss must stop as a whole: put this before the
   loop, buy only if `!isOver`, and let `step` return a text that says so.
   ```ts
@@ -294,10 +300,9 @@ stopButton.onclick = () => grid.stop();
   keep the list of sent orders on the page. New orders in that coin wait until the client knows what became of it, mostly for seconds,
   after a reload for up to two minutes, and the order's `message` says so. A close or a stop loss is sent again after 30 seconds, if the
   account has no more of that coin than the strategy. The first one can still arrive later, and the `message` warns of that.
-- Tell the trader before Start not to hold the same coin by hand: while a stop loss moves, the old and the new one are there for about 2
-  seconds, and a price that falls through both sells the trader's coins, or those of another tag. So does a close at market in the second
-  in which its own stop loss fills, and in rare cases a lost answer, if the trader buys the coin while the strategy runs. `earned` is wrong
-  then too.
+- Tell the trader before Start not to hold the same coin by hand: while a stop loss moves, the old and the new one are there for about 2 seconds, and a price
+  that falls through both sells the trader's coins, or those of another tag. So does a close at market in the second in which its own stop loss fills, and in
+  rare cases a lost answer, if the trader buys the coin while the strategy runs. `earned` is wrong then too.
 - Keep every order well above $10: a part of it that filled and is worth less has no stop loss, and it goes on buying then.
 - Always show the whole `message` next to the buttons. It names what was refused, what has no stop loss and why Start did nothing. So
   disable Start only while the bot runs. Write "Connect your account" only while `account.status` is 'disconnected'.
@@ -344,9 +349,8 @@ export default async function handler(request: RouteRequest): Promise<Response> 
 - Routes run on Cloudflare Workers in Tokyo. Web APIs, npm packages and Node's modules such as `node:crypto` work. A route cannot
   listen on a port or read this project's files.
 - An `/api` address that no file matches answers HTTP 404 with `{ error }`, which names the path.
-- A route that throws, or does not return a `Response`, answers HTTP 500. `npm run dev` and
-  previews show the file, the message and the stack in the answer. The live app does not: read
-  [its log](#when-the-live-app-shows-an-error), or push the code to a branch and send the same request to its preview.
+- A route that throws, or does not return a `Response`, answers HTTP 500. `npm run dev` and previews show the file, the message and the stack in the answer. The
+  live app does not: read [its log](#when-the-live-app-shows-an-error), or push the code to a branch and send the same request to its preview.
 - To limit each visitor, read the visitor's IP address with `request.headers.get('x-forwarded-for')`. It is always one address,
   and a visitor cannot fake it. All scheduled jobs and other Cloudflare Workers share one.
 - Browsers never keep an answer for `s-maxage`, because there is no shared cache. Use `max-age` if they should.
@@ -365,7 +369,7 @@ export default async function handler(request: RouteRequest): Promise<Response> 
 - Binance, Bitget and Deribit answer a deployed route with HTTP 403, although they work in `npm run dev`, and OKX and Hyperliquid at times
   with 429 (measured in December 2026). So load such prices in the browser. From a server, the WebSockets of Hyperliquid, OKX, Bitget and
   Binance's spot market (`wss://data-stream.binance.vision`) work too. [Try each one on a preview first](https://flowstack.build/docs/api-routes#which-exchanges-answer-a-server-here).
-- After a 429, wait 1, 2, 4 and 8 seconds between tries. Show each price with its time, and never trade on an old one.
+- After a 429, a route asks for prices once more after 5 seconds. Never repeat an order for it. Show each price with its time, and never trade on an old one.
 
 ## Keys and settings for api/ routes
 
@@ -497,9 +501,8 @@ Pushing is deploying: GitHub Actions builds and publishes the app. Its name is t
 - A branch name over 40 characters, or less in an app with a long name, is shortened and gets
   a short code at its end. Take the address from the deploy's log or `app_url`, not from the table.
 - Other addresses without a file show the page. To answer them with HTTP 404, add `public/404.html`.
-- For redirects or headers of the page, add `public/_redirects` or `public/_headers` in
-  [Cloudflare's format](https://developers.cloudflare.com/workers/static-assets/redirects/).
-  They do not apply to routes in `api/`. A wrong line fails the deploy.
+- For redirects or headers of the page, add `public/_redirects` or `public/_headers` in [Cloudflare's
+  format](https://developers.cloudflare.com/workers/static-assets/redirects/). They do not apply to routes in `api/`. A wrong line fails the deploy.
 - To answer an address with a route or another host, add `rewrites` to `vercel.json`, in Vercel's format:
   `{ "rewrites": [{ "source": "/prices/:coin", "destination": "/api/prices" }] }`.
 - `npm run dev` applies none of these rules. Push a branch and try them at its preview address.
@@ -525,13 +528,11 @@ scheduled jobs in the last seven days, with stack, count, time and commit, and w
 
 ## Taking the app offline
 
-You cannot do this. The user opens the app at https://app.flowstack.build and chooses "Take offline".
-It deletes the live app, its scheduled jobs, its log and, for good, what its own server saved, such as in
-SQLite. It also ends that server within a minute. Orders that are open at an exchange stay: tell the user to
-cancel those there. The name and the previews stay. The next push to
-the live branch brings the app back, so do not push there if the user wants it to stay offline.
-A deploy that is still running or waiting can bring it back too. So before the user does it, look with
-`gh run list --branch <live branch>` and cancel those with `gh run cancel <id>`.
+You cannot do this. The user opens the app at https://app.flowstack.build and chooses "Take offline". It deletes the live app, its scheduled jobs, its log and,
+for good, what its own server saved, such as in SQLite. It also ends that server within a minute. Orders that are open at an exchange stay: tell the user to
+cancel those there. The name and the previews stay. The next push to the live branch brings the app back, so do not push there if the user wants it to stay
+offline. A deploy that is still running or waiting can bring it back too. So before the user does it, look with `gh run list --branch <live branch>` and cancel
+those with `gh run cancel <id>`.
 
 ## Going back
 
@@ -570,9 +571,8 @@ the app's connect form: see [Trading](#trading). The deploy stops if it finds on
 Tell the user plainly when a request needs one of these. Do not fake it with stubs, sample data or buttons that do nothing.
 
 - Trade, or read a trader's account, on any exchange other than Hyperliquid: see [Trading](#trading).
-- Place orders while nobody has the page open. They are signed in the trader's browser, so neither
-  [a server](#a-server-of-the-apps-own) nor a [scheduled job](#scheduled-jobs) can do it. Both together can run a bot that trades on
-  paper or sends alerts, at most once a minute.
+- Place orders while nobody has the page open. They are signed in the trader's browser, so neither [a server](#a-server-of-the-apps-own) nor a [scheduled
+  job](#scheduled-jobs) can do it. Both together can run a bot that trades on paper or sends alerts, at most once a minute.
 - Store files, or give routes in `api/` a database: only a server has SQLite, and a route can use a database elsewhere. `localStorage`
   keeps settings in one browser on one device, and cleared site data starts empty.
 - Serve the app on the user's own domain. A CNAME record alone does not work. Forwarding the domain to the app's address in the

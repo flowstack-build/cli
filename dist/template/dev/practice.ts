@@ -172,6 +172,14 @@ function answer(url: string, init?: RequestInit): unknown {
   throw new Error('Not in practice.');
 }
 
+const BELOW = 'var(--top-bar)';
+/** What an element had in `style.top` before. */
+const ownTops = new WeakMap<HTMLElement, string>();
+/** On a wide screen the market and the list scroll by themselves, and on a phone the page does. */
+function isInScrollArea({ parentElement: area }: HTMLElement): boolean {
+  return !!area && area !== document.body && (!['visible', 'clip'].includes(getComputedStyle(area).overflowY) || isInScrollArea(area));
+}
+
 function start() {
   const { fetch } = window;
   window.fetch = async (input, init) => {
@@ -201,10 +209,13 @@ function start() {
   document.documentElement.append(bar);
   setInterval(() => {
     document.documentElement.style.setProperty('--top-bar', `${bar.offsetHeight}px`);
-    // A header of the app that stays at the top goes below the bar.
-    for (const element of document.querySelectorAll<HTMLElement>('body > *, body > * > *')) {
-      const { position, top } = getComputedStyle(element);
-      if (top === '0px' && ['fixed', 'sticky'].includes(position)) element.style.top = 'var(--top-bar)';
+    // What the app keeps at the top of the page goes below the bar, but not what stays at the top of an area that scrolls by itself.
+    for (const element of document.body.querySelectorAll<HTMLElement>('*')) {
+      const { position, top } = getComputedStyle(element), isOurs = element.style.top === BELOW;
+      if (top !== '0px' && !isOurs) continue;
+      const isAtTop = position === 'fixed' || position === 'sticky' && !isInScrollArea(element);
+      if (isAtTop && !isOurs) ownTops.set(element, element.style.top);
+      if (isAtTop !== isOurs) element.style.top = isAtTop ? BELOW : ownTops.get(element) ?? '';
     }
   }, 250);
 }

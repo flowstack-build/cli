@@ -1,4 +1,4 @@
-import { orderOnce, SteadyButtons } from './steady-clicks';
+import { lastWork, orderOnce, SteadyButtons } from './steady-clicks';
 
 export interface Row {
   key: string;
@@ -82,10 +82,14 @@ export class RowList {
         // It still has work to do from the last click.
         if (button.ariaDisabled) return;
         const isMeant = this.steady.isMeant(button, event);
-        notice(isMeant ? '' : `That click did nothing, because the buttons had just moved. To go ahead, click again: "${name}".`);
-        if (isMeant) this.clickedAt.set(item, performance.now());
-        if (isMeant && ask) this.ask(ask, run, item, button);
-        else if (isMeant) void orderOnce(button, run);
+        if (!isMeant) {
+          ignored(name);
+          return;
+        }
+        notice('');
+        this.clickedAt.set(item, performance.now());
+        if (ask) this.ask(ask, run, item, button);
+        else void orderOnce(button, run);
       };
       return button;
     }), ...buttons.filter(other => other === this.question?.element)]);
@@ -110,7 +114,7 @@ export class RowList {
     this.question = { ask, item, element, button, top: this.steady.placeOf(item).top, at: performance.now() };
 
     // Both do nothing for the first second.
-    for (const choice of [confirm, back]) void orderOnce(choice, () => {});
+    for (const choice of [confirm, back]) void orderOnce(choice);
     element.onkeydown = ({ key }) => { if (key === 'Escape') this.endQuestion(); };
     back.onclick = () => { if (!back.ariaDisabled) this.endQuestion(); };
     confirm.onclick = () => {
@@ -128,7 +132,7 @@ export class RowList {
   }
 
   /** The button does nothing for a second after that, or until `run` is done. */
-  private endQuestion(isUnanswered = false, run: () => unknown = () => {}) {
+  private endQuestion(isUnanswered = false, run?: () => unknown) {
     if (!this.question) return;
     const { item, element, button } = this.question;
     this.question = undefined;
@@ -141,13 +145,23 @@ export class RowList {
   }
 }
 
+const IGNORED = 'That click did nothing, because the buttons had just moved.';
+/** It can be the second click of a double click, on a button that came there meanwhile. So never ask for another one while the first is at work. */
+function ignored(name: string) {
+  const work = lastWork(), { hidden, textContent } = document.getElementById('ignored-click')!;
+  if (!work) notice(`${IGNORED} To go ahead, click again: "${name}".`);
+  // What the first click had to say stays.
+  else if (hidden || textContent!.startsWith(IGNORED)) notice(`${IGNORED} The one before it ${work}: look at the sent orders.`, true, true);
+}
+
 let hideNotice: ReturnType<typeof setTimeout>;
 /** Tells the trader over the page why nothing was sent, so that no row moves. An empty text takes the last notice away. */
-export function notice(text: string, isClick = true) {
+export function notice(text: string, isClick = true, isCalm = false) {
   // A phone's keyboard would cover it, and also the answer to an order. Without a click, the trader may be typing.
   if (isClick) document.querySelector<HTMLElement>('#ticket input:focus')?.blur();
   const element = document.getElementById('ignored-click')!;
   element.textContent = text;
+  element.dataset.tone = isCalm ? 'calm' : '';
   element.hidden = !text;
   clearTimeout(hideNotice);
   hideNotice = setTimeout(() => { element.hidden = true; }, 6_000);

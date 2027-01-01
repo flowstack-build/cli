@@ -7373,7 +7373,7 @@ import path26 from "node:path";
 import { parseArgs } from "node:util";
 
 // package.json
-var version = "0.6.0";
+var version = "0.6.1";
 var engines = {
   node: ">=22.12"
 };
@@ -15675,7 +15675,7 @@ const unanswered = new Set();
 const INTERRUPTED = new Error('A new version of the app went live, and this request took longer than a deploy waits. So it was interrupted, and may be only partly done.');
 const LOST = new Error('Cloudflare replaced the server while it worked on this request, which it can do at any time. So the request was interrupted, and may be only partly done.');
 let isLost = false;
-const interrupted = () => Response.json({ error: 'The server of the app was replaced while it worked on this request, so the request was interrupted. Check what was saved before you send it again.' }, { status: 503, headers: { 'retry-after': '5' } });
+const interrupted = () => Response.json({ error: 'The server of the app was replaced while it worked on this request, so the request was interrupted. Check what was saved before you send it again. If it sent an order, first ask the exchange what became of it.' }, { status: 503, headers: { 'retry-after': '5' } });
 // Cloudflare's prints all that packages note for their own authors, such as readable-stream for each chunk. Node does only for the names in this variable.
 const { debuglog } = util;
 const shown = (process.env.NODE_DEBUG ?? '').toLowerCase().split(/[\\s,]+/);

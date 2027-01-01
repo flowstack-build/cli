@@ -1,5 +1,5 @@
 // The steps from "Connect wallet" to an approved API wallet. Each question of the main wallet comes after a sentence that says what it allows.
-import { readApiWallet, safeMessage, type ApiWallet } from './api-wallet';
+import { isLastApproved, readApiWallet, safeMessage, type ApiWallet } from './api-wallet';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { shortAddress } from './format';
@@ -10,7 +10,10 @@ import { orderOnce } from './steady-clicks';
 export const DAYS = 30;
 /** What a trader connects, what each side sees, and how to take it back. */
 export const ABOUT = 'https://flowstack.build/docs/trading-account';
-const CLOSE_THERE = 'Positions you already have can be closed at Hyperliquid.';
+/** What MetaMask said at both signatures on 1 January 2027. Never tell a trader to ignore it. */
+const WARNING = 'Your wallet may warn you now. MetaMask, for example, can call this a "High-risk approval" from an "unverified site". Confirm only if you trust the maker of this app, and if the wallet shows';
+const WHERE = ', in MetaMask under "Message".';
+const ABOUT_WARNING: [label: string, address: string] = ['If your wallet shows a warning', `${ABOUT}#if-your-wallet-shows-a-warning`];
 const DEPOSIT = 'https://app.hyperliquid.xyz/trade';
 /** Where a trader sees their API wallets and can remove them. */
 const API_WALLETS = 'https://app.hyperliquid.xyz/API';
@@ -57,6 +60,8 @@ export class ConnectWallet {
   private sentFor?: string;
   private isVisitOnly = false;
   private readonly heard = new WeakSet<WalletProvider>();
+  /** Since the last click here. Then the trader looks at something else, and the page must not jump back. */
+  private hasScrolled = false;
 
   /**
    * `onApproved` gets the account, its new API wallet and whether to keep that. `onAccount` gets the account that the wallet shows.
@@ -67,7 +72,9 @@ export class ConnectWallet {
     private onApproved: (account: string, wallet: ApiWallet | undefined, isKept: boolean) => unknown,
     private onAccount: (account: string) => unknown,
     private feeFor?: () => string | undefined,
-  ) {}
+  ) {
+    for (const input of ['wheel', 'touchmove', 'keydown']) document.addEventListener(input, () => { this.hasScrolled = true; }, { capture: true, passive: true });
+  }
 
   start(problem?: string) {
     this.begin();
@@ -161,14 +168,16 @@ export class ConnectWallet {
    */
   private askToReplace({ code, apiWallets = [] }: ApprovalError, sent?: PreparedApprovals): boolean {
     if (code !== 'nameTaken' && code !== 'noFreeApiWallet') return false;
-    const own = apiWallets.find(({ name }) => name === apiWalletName());
+    const named = apiWallets.find(({ name }) => name === apiWalletName());
+    // When every place was taken, this app took one over, with its name.
+    const own = named ?? apiWallets.find(isLastApproved);
     // The chosen one changed, and there is room again. The client's words say that, and a new start needs no choice.
     if (!own && apiWallets.length < 3) return false;
     const problem = sent && `Your API wallets at Hyperliquid changed in the meantime, so this page approved none. ${sent.requests.some(({ kind }) => kind === 'fee') ? 'The fee is approved, and you' : 'You'} only have to sign once more.`;
     if (own) this.show({
       problem,
       text: [
-        `${this.shownAccount} already has an API wallet called "${own.name}" at Hyperliquid. That is how this app is called there, so its key is probably from another device or browser, or from earlier in this one.`,
+        `${this.shownAccount} already has an API wallet called "${own.name}" at Hyperliquid. ${named ? 'That is how this app is called there, so its key is probably from another device or browser, or from earlier in this one.' : 'This app took it over when you last connected in this browser.'}`,
         'Going on replaces it. The old key stops working at once: another app, bot or device that uses it can neither order nor close any more.',
       ],
       buttons: [['Replace it and go on', () => this.prepare(own)], this.again],
@@ -204,25 +213,24 @@ export class ConnectWallet {
     if (request.kind === 'fee') return this.show({
       problem,
       text: [
-        `${place}The fee. Tealstreet runs the service that passes your orders to Hyperliquid and keeps your positions and balance up to date.`,
-        `For this it charges ${MAX_FEE} of what fills: 10 cents for every $1,000, when you open and when you close, on top of Hyperliquid's own fee. Hyperliquid refuses more than you approve here. The approval itself costs nothing.`,
+        `${place}The fee. Tealstreet runs the service that passes your orders to Hyperliquid and keeps your positions and balance up to date. For this it charges ${MAX_FEE} of what fills: 10 cents for every $1,000, when you open and when you close, on top of Hyperliquid's own fee. This approval allows only the fee, no trading and no withdrawal.`,
+        `${WARNING} the rate ${MAX_FEE}${WHERE}`,
         // Nothing is sent before both signatures are there. So who declines while connecting has no key here, and cannot close either.
-        `If you decline, this fee is not charged and nothing happens to your money${this.feeFor ? '. You cannot open positions in this app, but you can close them.' : `, but this app cannot trade for you. ${CLOSE_THERE}`}`,
+        `If you decline, this fee is not charged${this.feeFor ? '. You cannot open positions in this app, but you can close them.' : ', and this app cannot trade for you.'}`,
       ],
-      links: [['More about the fee', `${ABOUT}#what-the-fee-is-for`]],
+      links: [['More about the fee', `${ABOUT}#what-the-fee-is-for`], ABOUT_WARNING],
       buttons: [['Approve the fee', () => this.sign(request)], this.again],
     });
     const [name] = String(request.typedData.message.agentName).split(' valid_until ');
     this.show({
       problem,
       text: [
-        `${place}Trading. Your wallet asks you to approve a key that this page has just made, as the API wallet "${name}". For ${DAYS} days it can trade with your whole account, but it cannot withdraw. The approval costs nothing.`,
+        `${place}Trading. You approve a key that this page has just made, as the API wallet "${name}". For ${DAYS} days it can trade with your whole account, but it cannot withdraw. This app's own code can read it. While you are connected, the page signs what Tealstreet's server asks for without asking you again.`,
         ...(name === this.replaced?.name ? [`This replaces the API wallet that is called "${name}" now. Another app, bot or device that uses it can neither order nor close from then on.`] : []),
-        'While you are connected, the page signs what Tealstreet\'s server asks for without asking you again, such as orders, cancels and leverage. The link below has the whole list.',
-        `The key stays in this browser for ${DAYS} days, unencrypted, where this app's own code can read it.`,
-        `If you decline, this app cannot trade for you${requests.length > 1 ? ', and the fee is not approved either' : ''}. ${CLOSE_THERE}`,
+        `${WARNING} the name "${name}"${WHERE}`,
+        'If you decline, this app cannot trade for you.',
       ],
-      links: [['What you connect, and how to take it back', ABOUT]],
+      links: [['What you connect, and how to take it back', ABOUT], ABOUT_WARNING],
       hasVisitOnly: true,
       buttons: [['Approve trading', () => this.sign(request)], this.again],
     });
@@ -292,7 +300,7 @@ export class ConnectWallet {
     const visit = make('label', { className: 'check' });
     const box = document.createElement('input');
     Object.assign(box, { type: 'checkbox', checked: this.isVisitOnly, onchange: () => { this.isVisitOnly = box.checked; } });
-    visit.append(box, 'Only for this visit: the key is gone when you close or reload this page');
+    visit.append(box, `Only for this visit. Otherwise, the key stays in this browser for ${DAYS} days, unencrypted.`);
     this.root.replaceChildren(
       ...(problem ? [make('p', { className: 'trade-message', textContent: problem, role: 'alert' })] : []),
       ...text.map(line => make('p', { textContent: line })),
@@ -300,9 +308,16 @@ export class ConnectWallet {
       ...(hasVisitOnly ? [visit] : []),
       ...buttons.map(([label, run]) => {
         const button = Object.assign(document.createElement('button'), { type: 'button', textContent: label } as const);
-        button.onclick = () => orderOnce(button, run);
+        button.onclick = () => {
+          this.hasScrolled = false;
+          void orderOnce(button, run);
+        };
+        // It can come under the finger of somebody who taps twice.
+        if (label === this.again[0]) void orderOnce(button);
         return button;
       }),
     );
+    // On a phone, the buttons of a longer step would be below the screen. Not in the ticket, where it would move Buy and Sell.
+    if (this.account && !this.feeFor && !this.hasScrolled) this.root.scrollIntoView({ block: 'nearest' });
   }
 }
