@@ -66,6 +66,7 @@ Hyperliquid prices with an order book." Or, in the folder of an app you already 
 | `deploy_logs` | The build and deploy output, if the errors that `deploy_status` shows do not say enough |
 | `deploy_history` | The last 20 deploys with commit, author, time and result, and which one is live now. Your agent uses it to go back to an earlier version. |
 | `app_logs` | What went wrong in the live app: its errors, crashes, other console output and the runs of its scheduled jobs in the last seven days |
+| `run_job` | Runs a scheduled job of a preview once, like [`flowstack run-job`](#try-a-scheduled-job). Your agent asks you first, because the run is real. |
 | `app_url` | The live or preview URL, and whether anything is deployed there |
 
 The deploy tools use your own GitHub sign-in through `gh`, and read the repository
@@ -94,6 +95,24 @@ come the last requests that wrote something with `console`, equal ones once. A r
 - At busy times, lines can be missing, also those of an app that logs little.
 
 What is kept and what is hidden is in [the deploy action's README](https://github.com/flowstack-build/deploy-action#the-apps-log).
+
+## Try a scheduled job
+
+Previews do not run [scheduled jobs](https://github.com/flowstack-build/deploy-action#scheduled-jobs) by themselves. To see whether one works before it is live, push a branch, wait for its deploy, and run the job once by its path in `vercel.json`:
+
+```sh
+flowstack run-job /api/alerts --branch my-branch
+```
+
+It shows the commit that ran, the HTTP status, how long the run took and what was logged meanwhile, but not the body of the answer. It exits with 0 only if the job answered with HTTP 2xx, and otherwise with 1. Without `--branch`, it takes the branch that is checked out. If several jobs have the same path, add `--schedule "0 9 * * *"`.
+
+- **This is a real run:** a message that the job sends arrives, and an order is placed. A preview mostly has the same keys as the live app, and the same database if that is not SQLite in the app itself.
+- **It runs what is online.** While a newer deploy of the branch is on its way, it runs nothing and says so. If the newest deploy did not get online, or this folder has commits that were not pushed, it says that too. A deploy whose workflow failed only after that is the one that runs. For up to two minutes after a deploy, the version before can still answer.
+- An answer that begins with "No job was run" is sure. If the answer of Flowstack gets lost, the command says that nobody knows, and never tries again by itself.
+- It is the same request as by schedule, so [a server of your own](https://flowstack.build/docs/own-server) ends after it as it does without visitors.
+- `FLOWSTACK_LIVE` is not set in a preview. A job that asks for it may do less there.
+- **The live app runs its jobs only by their schedule.** One more run could send an order twice.
+- It needs the same access as [the log](#what-went-wrong-in-the-live-app).
 
 ## Start an app yourself
 
@@ -129,6 +148,8 @@ The app starts with live Hyperliquid prices, candles and trading, one server rou
 deploy workflow, and an `AGENTS.md` that teaches your coding agent the project.
 Orders are real, on Hyperliquid only, and signed in the trader's browser. A trader connects
 their own wallet and approves a key that the page makes: it can trade for 30 days, but not withdraw.
+On your computer, with `npm run dev`, you practice with made-up money instead. Practice does not prove that
+an order works at Hyperliquid, so try it on a preview after that, with a small amount.
 
 ### Start a bot
 

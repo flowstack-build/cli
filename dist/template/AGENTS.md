@@ -12,7 +12,7 @@ visitors, read https://flowstack.build/docs/own-server.md, from "Bots and other 
 
 ```sh
 npm install
-npm run dev      # the page and api/ together, at http://localhost:5173
+npm run dev      # the page and api/ together, at http://localhost:5173, where trading is practice with made-up money
 npm run build    # type check, check that api/ can deploy, then build into dist/
 ```
 
@@ -55,6 +55,7 @@ If `git remote` prints `origin`, the app has its repository already. Then put ne
 | `src/unanswered-orders.ts` | Keeps orders without a clear answer in the browser, for after a reload |
 | `src/steady-clicks.ts` | `orderOnce()` ignores the second click of a double click. The rest is for `src/row-list.ts`. |
 | `src/signing-client.ts` | Loads the client that signs orders, and its types |
+| `dev/practice.ts` | The made-up account that takes its place in `npm run dev` |
 | `src/row-list.ts` | `RowList`: lists with buttons, whose rows come, go and change while the trader clicks |
 | `src/format.ts` | Price, percent and dollar formatting |
 | `src/style.css` | All styles. Colors are variables at the top. |
@@ -87,6 +88,7 @@ Everything comes from Hyperliquid's public API, straight from the browser, with 
 - `trades` starts with the last 30, oldest first, and again after every reconnect. On a quiet market they can
   be a day old, so show each trade's time. Count or alert only on trades with a later `time` than the last one
   in a panel's first message, and never compare it with the device's clock.
+- Funding is paid every hour. While the rate is above zero, long positions pay the short ones, and below zero the short ones pay.
 - For a price alert, use `activeAssetCtx` or `bbo` of that market, not `allMids`. Fire once when the price
   crosses the level, and say on the page that it works only while the page is open.
 - Subscribe only to coins that `fetchMarkets()` returned. An unknown coin makes Hyperliquid close the whole connection.
@@ -118,6 +120,7 @@ const request = await desk.place({ symbol, side: 'buy', type: 'limit', amount: 0
 request?.state;                       // see below. Undefined: nothing was sent.
 request?.message;                     // why, in words to show
 await desk.close(position);           // one of positions
+await desk.closePart({ ...position }, 0.5); // half of it, see below
 await desk.cancel(order);             // one of orders
 onTradingChange(() => redraw());      // after every change to any of these
 
@@ -157,8 +160,25 @@ These rules are for every change. Code that orders without a click has [more of 
   - `unknown`: no answer came, and the order may exist. Never send it again by yourself: offer `check()` and let the trader decide.
     After a reload it is in `desk.requests` again. A cancel has no `check()`: cancel again if the order is still in `orders`.
   - `canceled`: a check found the order canceled. A part of it may have filled before.
-- An order that only closes goes out also while an earlier one has no answer. So "Sell half" can sell again and again, until nothing is
-  left: offer it again only once `positions` shows the last one, or close all of it with `desk.close(position)`.
+- **Close a part of a position only with `desk.closePart(position, share)`**, such as 0.5 for half. An order that only closes goes out also
+  while an earlier one has no answer or is not in `positions` yet, so `desk.close()` or `desk.place()` with half the size, pressed twice,
+  closes everything. `closePart` rounds down, and sends nothing until this page and Hyperliquid show what the last order left, nor if the size
+  is not the one in `position` any more. Its request is `notSent` then, and the `message` says why and what to do. In the `actions` of
+  the positions in `src/trade-panel.ts`:
+  ```ts
+  {
+    label: 'Close half',
+    ask: `Close ${desk.partOf(position, 0.5)} of ${position.symbol} ${position.side} ${position.contracts} at market?`,
+    disabled: !isConnected || desk.isBusy(`close part ${position.symbol}`),
+    run: () => this.canTrade() && desk.closePart(position, 0.5),
+  }
+  ```
+  Keep "Close at market" next to it, and never disable that one because of a part: it must work at all times. Keep the list of sent orders
+  on the page too: a part without an answer holds up the next one until the trader has pressed "I checked it" there, and for one minute
+  after that. That minute is an estimate: a lost order can arrive later, and then more than the part is closed. Nor can a page prevent that
+  two devices close half in the same second, and then all is closed: say so if the owner's traders use two.
+- Hyperliquid refuses orders below $10, except one that closes all of a position. Say so at your own buttons and size fields.
+- In `prices`, only the market on screen is new every second. The others can be 10 seconds old: say so next to what you calculate from them.
 - `desk.place()` refuses an order with a field or type that this app cannot send, with a size or price between two steps,
   while prices are paused, and for a market that is not listed or has no price. `desk.problemWith(order)` and
   `desk.blocked(coin)` give the reason before you send. Orders that are `reduceOnly` need no live price and are rounded to
@@ -211,7 +231,13 @@ These rules are for every change. Code that orders without a click has [more of 
   a position with "Builder fee has not been approved.", and the ticket offers "Approve the fee". Closing works.
 - The app trades perpetuals only. `balance` also counts spot coins if the trader's Hyperliquid account is in unified mode. In other
   accounts, the page says what is on spot and how the trader moves it at Hyperliquid. This app cannot move it.
-- Orders are real. There is no test mode, and trading does not work on localhost: push a branch and use its preview.
+- **On localhost, trading is always practice, and on flowstack.build it is always real.** There is no switch, and there must never be one.
+  `npm run dev` puts `dev/practice.ts` in place of `src/signing-client.ts`: a made-up account with three positions, one of them below $10,
+  at live prices. Try every button there first, with each choice that the bar on top offers for the next orders, such as an answer that
+  gets lost. That is where buttons order twice.
+- Practice does not prove that an order works at Hyperliquid. It has no wallets, stop losses, fees, funding or strategies, and its balance stays
+  the same. It cannot test two tabs or a reload either: each page starts with an account of its own. So push a branch after it, and make the first real try there with a small amount. Tell the owner that this is real money.
+- Never import anything from `dev/` in `src/`, and keep the plugin `practice` in `vite.config.ts` as it is: it keeps practice out of the build.
 
 ### Orders without a click
 
@@ -272,9 +298,7 @@ stopButton.onclick = () => grid.stop();
   seconds, and a price that falls through both sells the trader's coins, or those of another tag. So does a close at market in the second
   in which its own stop loss fills, and in rare cases a lost answer, if the trader buys the coin while the strategy runs. `earned` is wrong
   then too.
-- In `prices`, only the market on screen is new every second. The others can be 10 seconds old.
-- Keep every order well above $10. Hyperliquid refuses less, except to close all, so a small part that filled has no stop loss, and it
-  goes on buying then.
+- Keep every order well above $10: a part of it that filled and is worth less has no stop loss, and it goes on buying then.
 - Always show the whole `message` next to the buttons. It names what was refused, what has no stop loss and why Start did nothing. So
   disable Start only while the bot runs. Write "Connect your account" only while `account.status` is 'disconnected'.
 - After a reload, a sleep or one minute without a connection the `state` is `interrupted`, and it does not go on by itself. Tell the
@@ -384,8 +408,9 @@ code cannot, and must never contain a key.
 - The command replaces the whole list, and GitHub never shows the old one, so keep `.env` complete. If the live app has a value that
   the code still names and the new list does not, the deploy stops and names it. For a value that the app can do without, keep the
   name with nothing behind the `=`. One that no code names stays out of the app, and a notice says so.
-- A changed value arrives with the next deploy. Without a code change, run the branch's latest deploy again, never an older one,
-  which puts its old code back: `gh run list --workflow flowstack.yml --event push --branch master --limit 1`, then `gh run rerun <id>`.
+- A changed value arrives with the next deploy. Without a code change, run the branch's latest deploy again:
+  `gh run list --workflow flowstack.yml --event push --branch master --limit 1`, then `gh run rerun <id>`. An older deploy gets
+  today's values too, but it also puts its old code live. So run one of those only for [going back](#going-back).
 - **Previews get the same values, so they can trade and write to the same database as the live app.** Do such things only if
   `process.env.FLOWSTACK_LIVE` is set. Flowstack sets it in the live app, and neither in a preview nor on this computer.
 - Names have letters, numbers and underscores, and start with a letter. `ASSETS` and
@@ -414,7 +439,8 @@ export default async function alerts(request: Request, env: Record<string, strin
 ```
 
 - Flowstack sets `CRON_SECRET` and sends it.
-- Only the live app runs jobs. Previews and `npm run dev` never do. To try one locally, put `CRON_SECRET=test` in `.env`, call the
+- Only the live app runs jobs by their schedule. To try one before, push a branch, and once the user agreed, call the Flowstack MCP server's `run_job`: it is a
+  real run on the preview, with the same keys as the live app, and shows the status and the log. To try one locally, put `CRON_SECRET=test` in `.env`, call the
   route with the header `Authorization: Bearer test`, and remove the line again: stored on GitHub, it lets anyone start the jobs.
 - An app can have 5 jobs, each at most once a minute. A schedule has five fields with numbers, `*`, `,`, `-` and `/`, without
   names such as `MON`. Set only one of day of the month and day of the week; the other is `*`.
@@ -511,14 +537,21 @@ When the user says that the live app broke, or wants it as it was before:
 
 1. Run `git fetch`, then ask the Flowstack MCP server's `deploy_history` what went live last
    and who pushed it. Without the server, use `git log origin/master`. It may not be your change.
-2. Read what that deploy changed: `git log -p <commit live before>..<commit live now>`. One push can
+2. If people need the app now, offer the fast way first, which takes one to three minutes: the version that worked goes live again.
+   Cancel a deploy that is still running. Then find the run of that version with
+   `gh run list --workflow flowstack.yml --event push --branch master --commit <its full hash>`, and run `gh run rerun <id>`. The user can
+   do the same at https://app.flowstack.build, under "Put an earlier version live again". GitHub allows it for 30 days after the push.
+   - It gets the values of today, so a replaced key stays replaced. If a value has a new name by now, the old code does not find it.
+   - Databases and saved files stay as they are, and the old code has to get along with them. A `migrate-command` runs again.
+   - **The next push puts the newest code live again, with the mistake.** So go on with the steps below before anything else is pushed.
+3. Read what that deploy changed: `git log -p <commit live before>..<commit live now>`. One push can
    hold several commits. Find the one that caused the problem, and tell the user which and whose.
    For a merge, `git log -p` shows no changes: read those with `git show --remerge-diff <merge>`
    (Git 2.35 or newer). If it prints none, look at the commits inside the merge.
-3. On the live branch, run `git pull`, then undo only that commit: `git revert --no-edit <commit>`.
+4. On the live branch, run `git pull`, then undo only that commit: `git revert --no-edit <commit>`.
    Everything else that was pushed stays. For a merge, revert the commit inside it. If the merge
    itself is wrong, correct its lines in a new commit: undoing the merge would drop the whole branch.
-4. Run `npm run build`, push, wait for the deploy, and check the live page.
+5. Run `npm run build`, push, wait for the deploy, and check the live page.
 
 If the live commit is older than the newest push, someone ran an old deploy again (`runAgainBy`).
 Ask the user whether that was on purpose before you run the newest one again.

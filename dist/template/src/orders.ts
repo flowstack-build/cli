@@ -6,7 +6,7 @@ import { describe, describePage, difference, HoldingsReader, isSame, MOMENT } fr
 import { fetchLeverage, type Leverage, type Market } from './hyperliquid';
 import { within } from './pause';
 import type { Exchange, NewOrder, Order, OrderError, Position } from './signing-client';
-import { forgetOrder, rememberOrder, unansweredOrders, type UnansweredOrder } from './unanswered-orders';
+import { ARRIVES, checkOrder, forgetOrder, mayArriveFor, rememberOrder, unansweredOrders, type UnansweredOrder } from './unanswered-orders';
 
 /** Longer than the 20 seconds after which the client reports that it could not send an order. */
 const ANSWER_TIMEOUT = 25_000;
@@ -14,6 +14,9 @@ const ANSWER_TIMEOUT = 25_000;
 const CHECK_TIMEOUT = 5_000;
 /** How long the question what became of an order may take. */
 const LOOKUP_TIMEOUT = 10_000;
+/** In dollars. Hyperliquid takes a smaller order only if it closes all of a position. */
+const SMALLEST = 10;
+const CLOSE_ALL = 'Closing all of the position does not wait for this.';
 /** How many finished requests stay on the page. A strategy makes hundreds in an hour. */
 const KEPT = 20;
 /** All that an order can say here. The client ignores other fields without a word: a market order with a `triggerPrice` sells at once. */
@@ -34,7 +37,9 @@ export type PlaceOptions = {
   purpose?: string;
   /** What the page shows, or is still reading. An order that opens or grows a position is not sent if Hyperliquid has another one by now. */
   leverage?: number | Promise<Leverage | undefined>;
-  /** Runs right before the order is sent, to save its ID. If it throws, nothing is sent. */
+  /** Runs once the request is on the page, so it may take a while. If it throws, nothing is sent. */
+  confirm?: () => Promise<void>;
+  /** Runs right before the order is sent, for example to save its ID. If it throws, nothing is sent. */
   beforeSend?: (clientOrderId: string) => void;
 } & ({ isClick: true; signal?: AbortSignal } | { isClick?: false; signal: AbortSignal });
 
@@ -90,14 +95,19 @@ export class OrderDesk {
   /** The last request that got its answer. At first the opening of the page counts: an older page may have just ordered. */
   private lastChange = { at: performance.now(), what: 'The page was opened' };
   private holdings = new HoldingsReader();
+  /** From when on an answer of Hyperliquid has all that was sent: by an older page or another tab, and by this one for an account and a coin. */
+  private settledAt = { all: performance.now() + MOMENT, here: new Map<string, number>() };
 
   constructor(private account: Pick<TradingAccount, 'status' | 'exchange' | 'address' | 'isUpToDate' | 'cannotSend' | 'hasOldPrices'>, private prices: Prices, private onChange: () => void) {
-    this.requests = unansweredOrders().map(order => {
-      const message = 'The page was closed before the exchange answered, or another tab still waits for the answer. This order may or may not have been placed. Do not place it again before you have checked.';
-      const request: OrderRequest = { ...order, id: ++this.sent, state: 'unknown', message };
-      request.check = () => this.lookUp(request, order);
-      return request;
-    });
+    this.requests = unansweredOrders().map(order => this.takeOver(order));
+  }
+
+  /** Makes a request of an order that another page has sent, so that the trader can check it here. */
+  private takeOver(order: UnansweredOrder): OrderRequest {
+    const message = 'The page was closed before the exchange answered, or another tab still waits for the answer. This order may or may not have been placed. Do not place it again before you have checked.';
+    const request: OrderRequest = { ...order, id: ++this.sent, state: 'unknown', message };
+    request.check = () => this.lookUp(request, order);
+    return request;
   }
 
   /** True while an order has no clear answer, so that leaving the page would lose sight of it. */
@@ -181,7 +191,7 @@ export class OrderDesk {
    * open orders as Hyperliquid itself, in all coins. `isClick` is only for a trader's own click on a button, which goes out
    * without that. Any other order needs a `signal`: nothing is sent once it is aborted.
    */
-  async place(order: NewOrder, title: string, { purpose = 'ticket', leverage, isClick, signal, beforeSend }: PlaceOptions): Promise<OrderRequest | undefined> {
+  async place(order: NewOrder, title: string, { purpose = 'ticket', leverage, isClick, signal, confirm, beforeSend }: PlaceOptions): Promise<OrderRequest | undefined> {
     const { exchange, address } = this.account;
     const canSend = () => this.account.status === 'connected' && this.account.exchange === exchange && !signal?.aborted && !this.isBusy(purpose);
     if (!exchange || !address || !canSend()) return;
@@ -201,6 +211,9 @@ export class OrderDesk {
         if (i === 30) throw new Error('The last price is some seconds old. Try again.');
         await new Promise(done => setTimeout(done, 100));
       }
+      // Last, so that its answer is as new as it can be.
+      if (confirm) await confirm();
+      if (confirm && order.type === 'market' && this.account.hasOldPrices) throw new Error('The last price is some seconds old. Try again.');
       if (signal?.aborted) throw new Error('It was stopped first.');
       if (this.account.status !== 'connected' || this.account.exchange !== exchange) throw new Error('The connection was lost. Try again.');
       const problem = this.problemWith(order);
@@ -288,6 +301,80 @@ export class OrderDesk {
     if (request.state === 'unknown') this.settle(request, state, message);
   }
 
+  /** How much a share of a position is, such as 0.5 for half of it, rounded down to the steps of its market. Name it in your question. */
+  partOf({ symbol, contracts }: Position, share: number): number {
+    const steps = 10 ** (this.market(symbol)?.sizeDecimals ?? 0);
+    return Math.floor(contracts * share * steps + 1e-6) / steps;
+  }
+
+  /**
+   * Closes `partOf()` a position at the market price. `position` has the size that the trader saw: if it is another one by now,
+   * nothing is sent. Nor is a second part in this coin until both this page and Hyperliquid show what the first one left. After "I
+   * checked it", that is a minute, which is an estimate: an order can arrive later, and then more is closed. `close` never waits.
+   */
+  closePart(position: Position, share: number) {
+    if (share === 1) return this.close(position);
+    const { symbol, side, contracts } = position;
+    const amount = this.partOf(position, share);
+    const check = () => {
+      const problem = this.problemWithPart(contracts, share, amount, this.market(symbol)) ?? this.waitsForPart(symbol, side, contracts);
+      if (problem) throw new Error(problem);
+    };
+    const confirm = async () => {
+      check();
+      const reading = this.holdings.read(this.account.address!, performance.now());
+      const { positions, asOf } = await within(reading, CHECK_TIMEOUT, 'Hyperliquid did not say in time how large the position is now. Try again.')
+        .catch(error => { throw new Error(`${safeMessage(error)} ${CLOSE_ALL}`); });
+      const real = positions.find(({ coin }) => isSame(coin, this.market(symbol)?.coin ?? ''))?.size ?? 0;
+      if (asOf < this.settledIn(symbol) || real.toFixed(8) !== (side === 'long' ? contracts : -contracts).toFixed(8)) {
+        throw new Error(`This page does not show the same size as Hyperliquid yet. Try again in a moment, or reload the page if that takes minutes. ${CLOSE_ALL}`);
+      }
+    };
+    const order = { symbol, side: side === 'long' ? 'sell' : 'buy', type: 'market', amount, reduceOnly: true } as const;
+    return this.place(order, `Close ${amount} of ${contracts} ${symbol} ${side}`, { purpose: `close part ${symbol}`, isClick: true, confirm, beforeSend: check });
+  }
+
+  private settledIn(symbol: string) {
+    const left = mayArriveFor(this.account.address!, symbol);
+    const here = [...this.settledAt.here].filter(([key]) => key.startsWith(`${this.account.address} ${symbol} `)).map(([, at]) => at);
+    return Math.max(this.settledAt.all, ...here, left && performance.now() + left);
+  }
+
+  /** Each order that was checked has a wait of its own, which only its own answer ends. */
+  private settleIn({ account, symbol }: OrderRequest, ms: number, checked = '') { this.settledAt.here.set(`${account} ${symbol} ${checked}`, performance.now() + ms); }
+
+  /** Why this part can never be closed alone. */
+  private problemWithPart(contracts: number, share: number, amount: number, market?: Market): string | undefined {
+    if (!(share > 0 && share < 1)) return 'A part is more than 0 and less than 1, such as 0.5 for half.';
+    if (!market) return 'This market is not listed any more, so only all of the position can be closed.';
+    const { coin, price, sizeDecimals } = market;
+    const step = Number(`1e-${sizeDecimals}`);
+    if (!amount) return `That part is too small: ${coin} sizes go in steps of ${step}. Close all of the position instead.`;
+    // Without a price, Hyperliquid itself decides.
+    if (amount * price < SMALLEST) return `${amount} ${coin} is worth about $${(amount * price).toFixed(2)}. Hyperliquid takes less than $${SMALLEST} only to close all of a position, so close ${(contracts - step) * price >= SMALLEST ? 'a larger part, or all of it' : 'all of it instead'}.`;
+  }
+
+  /** Why no part of this position can go out at this moment, as far as this page knows. */
+  private waitsForPart(symbol: string, side: Position['side'], contracts: number): string | undefined {
+    const { address, exchange, isUpToDate } = this.account;
+    const isHere = (order: { symbol: string; account: string }) => order.symbol === symbol && order.account === address;
+    // Also an order that only closes. The part that asks is pending too, and two of them never are.
+    const isInTheWay = ({ state, purpose, check }: OrderRequest) => state === 'pending' ? purpose !== `close part ${symbol}` : state === 'unknown' && !!check;
+    let open = this.requests.find(request => isHere(request) && isInTheWay(request));
+    const elsewhere = open ? undefined : unansweredOrders().find(isHere);
+    // The tab that sent it may be closed by now, so the trader has to be able to check it here.
+    if (elsewhere) this.requests = [...this.requests, open = this.takeOver(elsewhere)];
+    if (open) return `"${open.title}" has no clear answer yet, and together they could close more than you want. Wait for it, or check it in the list of sent orders. ${CLOSE_ALL}`;
+    const wait = this.settledIn(symbol) - performance.now();
+    const seconds = `${Math.ceil(wait / 1_000)} seconds`;
+    if (wait > MOMENT) return `An order without an answer may still arrive, in rare cases even much later. You can close a part again in ${seconds}. Look at the size of your position first. ${CLOSE_ALL}`;
+    if (wait > 0) return `The last order may just have changed the size. Try again in ${seconds}. ${CLOSE_ALL}`;
+    if (!isUpToDate) return `The trading server is still reading your positions. Try again in a moment. ${CLOSE_ALL}`;
+    const held = exchange?.store.positions.find(held => held.symbol === symbol && held.side === side && held.contracts > 0);
+    if (!held) return 'This position is not open any more.';
+    if (held.contracts !== contracts) return `The position changed from ${contracts} to ${held.contracts}. Press again if you still want to close a part of it.`;
+  }
+
   /** Closes a whole position at the market price. */
   close({ symbol, side, contracts }: Position) {
     const order = { symbol, side: side === 'long' ? 'sell' : 'buy', type: 'market', amount: contracts, reduceOnly: true } as const;
@@ -308,25 +395,34 @@ export class OrderDesk {
     return request;
   }
 
+  /** For the trader's click. An order without an answer can still arrive after it. */
   dismiss(request: OrderRequest) {
+    if (request.state === 'unknown' && request.clientOrderId) {
+      checkOrder(request.clientOrderId);
+      this.settleIn(request, ARRIVES, request.clientOrderId);
+    }
+    this.drop(request);
+  }
+
+  private drop(request: OrderRequest) {
     this.requests = this.requests.filter(other => other !== request);
-    if (request.clientOrderId) forgetOrder(request.clientOrderId);
     this.onChange();
   }
 
-  /** Call this when another tab got an answer. Its page shows that answer, so the question can go here. */
+  /** Call this when another tab got an answer, or its trader has checked the order. Then the question can go here. */
   dropAnswered() {
+    this.settledAt.all = performance.now() + MOMENT;
     const waiting = new Set(unansweredOrders().map(({ clientOrderId }) => clientOrderId));
     for (const request of this.requests.filter(({ state, clientOrderId }) => state === 'unknown' && clientOrderId && !waiting.has(clientOrderId))) {
       this.lastChange = { at: performance.now(), what: `An order in ${request.symbol} was answered in another tab` };
-      this.dismiss(request);
+      this.drop(request);
     }
   }
 
   private add(purpose: string, symbol: string, title: string, account: string) {
     const request: OrderRequest = { id: ++this.sent, account, purpose, symbol, title, state: 'pending', message: 'Waiting for the exchange.' };
     // A finished request gives way to the next one for the same purpose. An order that may still exist never does.
-    for (const other of this.requests.filter(other => other.purpose === purpose && !(other.state === 'unknown' && other.check))) this.dismiss(other);
+    for (const other of this.requests.filter(other => other.purpose === purpose && !(other.state === 'unknown' && other.check))) this.drop(other);
     const old = this.requests.filter(({ state }) => state !== 'pending' && state !== 'unknown').slice(KEPT);
     this.requests = [request, ...this.requests.filter(other => !old.includes(other))];
     this.onChange();
@@ -371,8 +467,12 @@ export class OrderDesk {
 
   private settle(request: OrderRequest, state: RequestState, message: string) {
     Object.assign(request, { state, message });
+    this.settleIn(request, MOMENT);
     this.lastChange = { at: performance.now(), what: `The last ${request.clientOrderId ? 'order' : 'cancel'} in ${request.symbol} was` };
-    if (state !== 'unknown' && request.clientOrderId) forgetOrder(request.clientOrderId);
+    if (state !== 'unknown' && request.clientOrderId) {
+      forgetOrder(request.clientOrderId);
+      this.settledAt.here.delete(`${request.account} ${request.symbol} ${request.clientOrderId}`);
+    }
     // A late answer matters even if the trader has dismissed the request.
     if (state !== 'unknown' && !this.requests.includes(request)) this.requests = [request, ...this.requests];
     this.onChange();

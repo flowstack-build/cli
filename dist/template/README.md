@@ -27,7 +27,7 @@ git commit -m "First version"
 gh repo create flowstack-starter --private --source . --push
 ```
 
-About a minute later the app is at https://flowstack-starter.flowstack.build. The
+One to three minutes later, the app is at https://flowstack-starter.flowstack.build. The
 app's address is the repository's name. The first repository to deploy a name keeps
 it, so if yours is taken the deploy fails: run `gh repo rename <new name>`, then push
 another commit. Progress is in the repository's Actions tab.
@@ -66,5 +66,6 @@ keep `.env` complete.
 The app has an order ticket for Hyperliquid. A trader connects a wallet and approves a key that
 the page has made: it can trade for 30 days, but not withdraw, and stays in their browser.
 
-Orders are real, and trading works only at the app's flowstack.build address, not on
-localhost. Push a branch and use its preview to try a change.
+On localhost, trading is always practice with made-up money, and a bar on top says so. At the
+app's flowstack.build address, orders are always real. Practice does not prove that an order
+works at Hyperliquid, so try a change on a branch's preview too, with a small amount.

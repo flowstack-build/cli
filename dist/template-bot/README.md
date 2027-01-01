@@ -12,5 +12,5 @@ git commit -m "First version"
 gh repo create flowstack-starter --private --source . --push
 ```
 
-About a minute later it is at https://flowstack-starter.flowstack.build, and every push to `master` updates it. [Flowstack](https://flowstack.build) keeps its trades.
+One to three minutes later, it is at https://flowstack-starter.flowstack.build, and every push to `master` updates it. [Flowstack](https://flowstack.build) keeps its trades.
 For messages to Discord or Telegram, and everything else, see `AGENTS.md`.

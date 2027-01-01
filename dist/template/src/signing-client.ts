@@ -2,6 +2,9 @@
 // Never replace it with your own signing or order code.
 import type { ApprovalRequest } from './main-wallet';
 
+/** `npm run dev` puts dev/practice.ts in place of this file, where this is true. A build never has that one. */
+export const IS_PRACTICE: boolean = false;
+
 /** Loads the client, only when someone connects an account: it is over 1 MB. */
 export async function loadSigningClient(): Promise<CreateSigningClient> {
   const [{ createCosignedClient }, { hyperliquid }] = await Promise.all([

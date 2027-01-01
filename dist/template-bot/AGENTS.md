@@ -77,7 +77,8 @@ gh repo create flowstack-starter --private --source . --push
 It is then at https://flowstack-starter.flowstack.build, and starts with the first candle after its first run. Every push to `master` updates it, and keeps
 its trades. Follow a deploy with the Flowstack MCP server's `deploy_status` with `wait`. A Flowstack account can have 3 live apps with a server like this one.
 
-**Try a change on a branch:** its preview has a database of its own, trades nothing by itself, sends no alerts, and has the button, for everyone with the address.
+**Try a change on a branch:** its preview has a database of its own, trades nothing by itself, sends no alerts, and has the button, for everyone with the address. To see that the job
+itself works there, ask the user first, and then call the Flowstack MCP server's `run_job` with `/api/run`.
 
 ## Alerts
 
@@ -86,14 +87,17 @@ its trades. Follow a deploy with the Flowstack MCP server's `deploy_status` with
    - **Telegram:** `TELEGRAM_BOT_TOKEN=...` and `TELEGRAM_CHAT_ID=...`. The user writes `/newbot` to `@BotFather`, which gives the token, then any message to the new bot,
      and opens `https://api.telegram.org/bot<token>/getUpdates` in the browser. The number behind `"chat":{"id":` is the second value.
 2. `npm run test-alert` sends one message.
-3. Ask the user to store the file on GitHub with `gh secret set FLOWSTACK_VALUES < .env`. It replaces the whole list, so keep `.env` complete. Then push, or `gh run rerun <id>`.
+3. Ask the user to store the file on GitHub with `gh secret set FLOWSTACK_VALUES < .env`. It replaces the whole list, so keep `.env` complete. Then push, or run the latest deploy again with `gh run rerun <id>`. An older one gets today's values too, but puts its old code live.
 
 Only the live app sends alerts, for trades from then on. If one fails, the next run tries it again. In rare cases it can come twice, with the same number.
 
 ## When something is wrong
 
 - **Read the app's log first:** `app_logs` of the Flowstack MCP server. It counts every run of the job by its HTTP status, and has the reason of each that failed.
-- **To go back,** run `git revert --no-edit <commit>` and push. The trades stay as they are. Never use `git reset` or a force push.
+- **To go back fast,** run the deploy of the version that worked again. The user can do it at https://app.flowstack.build, under "Put an earlier version live again", or you
+  with `gh run list --event push --branch master` and `gh run rerun <id>`, for 30 days after its push. It takes one to three minutes, and uses the values of today. Cancel a deploy that is still running first.
+- **Then undo the mistake, or the next push brings it back:** `git revert --no-edit <commit>`, and push. Never use `git reset` or a force push.
+- Both ways leave the trades as they are, so the old code has to get along with `data.db` as it is now.
 - **To stop the bot,** remove `crons` from `vercel.json` and push. "Take offline" at https://app.flowstack.build also deletes its trades for good.
 - There are no backups of `data.db`: https://flowstack.build/docs/own-server.md says how to keep a copy.
 

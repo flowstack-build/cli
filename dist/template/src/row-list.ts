@@ -103,6 +103,9 @@ export class RowList {
     text.textContent = ask;
     element.append(text, confirm, back);
     item.append(element);
+    // "Confirm" goes to the other side when "Go back" would cover a part of it.
+    const [one, other] = [confirm, back].map(choice => choice.getBoundingClientRect());
+    if (one.left < other.right && other.left < one.right && one.top < other.bottom && other.top < one.bottom) confirm.style.marginLeft = 'auto';
     element.focus({ preventScroll: true });
     this.question = { ask, item, element, button, top: this.steady.placeOf(item).top, at: performance.now() };
 

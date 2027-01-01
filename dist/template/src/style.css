@@ -20,7 +20,7 @@
 [hidden] { display: none !important; }
 
 body {
-  min-height: 100dvh;
+  min-height: calc(100dvh - var(--top-bar, 0px));
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -177,7 +177,7 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-
 #market-list .volume { color: var(--muted); }
 
 @media (min-width: 861px) {
-  body { height: 100dvh; }
+  body { height: calc(100dvh - var(--top-bar, 0px)); }
   .market, .markets { overflow-y: auto; }
 }
 

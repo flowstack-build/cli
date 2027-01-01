@@ -6,7 +6,7 @@ import { formatPrice, readNumber, shortAddress } from './format';
 import { fetchLeverage, fetchSpotOnly, type Leverage, type Market } from './hyperliquid';
 import { within } from './pause';
 import { notice, RowList, type Row } from './row-list';
-import { isFeeApproved, type NewOrder } from './signing-client';
+import { IS_PRACTICE, isFeeApproved, type NewOrder } from './signing-client';
 import { orderOnce } from './steady-clicks';
 import { account, desk, onTradingChange } from './trading';
 import { onOrderAnswered } from './unanswered-orders';
@@ -307,7 +307,7 @@ export class TradePanel {
     document.body.dataset.account = status;
     $('account-status').textContent = {
       disconnected: 'Not connected', connecting: 'Connecting', reconnecting: 'Lost connection. Reconnecting', waking: 'This device was asleep. Reconnecting',
-      connected: `Connected as ${shortAddress(account.address ?? '')}${doubts.length ? `, but ${doubts.join(', and ')}` : ''}`,
+      connected: `Connected as ${IS_PRACTICE ? 'a practice account' : shortAddress(account.address ?? '')}${doubts.length ? `, but ${doubts.join(', and ')}` : ''}`,
     }[status];
     $('account-status').dataset.isDoubtful = String(doubts.length > 0);
     $('trade-message').hidden = !this.problem;
@@ -391,8 +391,8 @@ export class TradePanel {
     $<HTMLButtonElement>('set-1x').disabled ||= !this.leverage || this.leverage.value <= 1;
     const value = size * (type === 'limit' ? price : this.market?.price ?? NaN);
     $('ticket-note').textContent = desk.isBusy('ticket') ? 'The last order has no clear answer yet. See below.'
-      : status === 'waking' ? ASLEEP : !isConnected ? 'You can trade once the connection is back.' : blocked ?? problem ?? (value > 0 ? `${size} ${coin} is about ${usd(value)}${!reduceOnly && store.loaded.balance && value > store.balance.total ? `, more than your whole balance of ${usd(store.balance.total)}, so you would trade with borrowed money` : ''}. This is a real order.`
-        : last ? `${last.title}. ${last.message}` : 'This places real orders.');
+      : status === 'waking' ? ASLEEP : !isConnected ? 'You can trade once the connection is back.' : blocked ?? problem ?? (value > 0 ? `${size} ${coin} is about ${usd(value)}${!reduceOnly && store.loaded.balance && value > store.balance.total ? `, more than your whole balance of ${usd(store.balance.total)}, so you would trade with borrowed money` : ''}. ${IS_PRACTICE ? 'Not a real order.' : 'This is a real order.'}`
+        : last ? `${last.title}. ${last.message}` : IS_PRACTICE ? 'This places no real orders.' : 'This places real orders.');
     if (status === 'waking') {
       // The old rows stay in place until the new ones are there, so that nothing moves.
       this.positions.disable();

@@ -2,7 +2,7 @@
 import { ENDED, hasEnded, MAIN_WALLET_KEY, safeMessage, type ApiWallet } from './api-wallet';
 import { fetchRole } from './hyperliquid';
 import { pause } from './pause';
-import { loadSigningClient, TRADING_SERVER, type CreateSigningClient, type Exchange } from './signing-client';
+import { IS_PRACTICE, loadSigningClient, TRADING_SERVER, type CreateSigningClient, type Exchange } from './signing-client';
 import { getTradeToken, refuseTradeToken } from './trade-token';
 
 const CONNECT_TIMEOUT = 30_000;
@@ -18,7 +18,7 @@ export type AccountStatus = 'disconnected' | 'connecting' | 'connected' | 'recon
 
 /** Why nobody can trade on this page, or undefined if they can. */
 export function tradingUnavailable(): string | undefined {
-  if (!location.hostname.endsWith('.flowstack.build')) return 'Trading only works at the app\'s flowstack.build address. Push a branch and open its preview.';
+  if (!IS_PRACTICE && !location.hostname.endsWith('.flowstack.build')) return 'Trading only works at the app\'s flowstack.build address. Push a branch and open its preview.';
 }
 
 /** Never create a second one: use `account` in src/trading.ts. */

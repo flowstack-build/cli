@@ -5,7 +5,7 @@ import { Earnings } from './earnings';
 import { HoldingsReader } from './holdings';
 import { findOrder, type OrderRequest } from './orders';
 import { pause, within } from './pause';
-import type { NewOrder, Order } from './signing-client';
+import { IS_PRACTICE, type NewOrder, type Order } from './signing-client';
 import { account, desk, onTradingChange, prices } from './trading';
 
 /** The time between two calls of `step`. */
@@ -239,6 +239,7 @@ export class Strategy<Settings> {
    */
   start(settings: Settings | (() => Settings)) {
     if (this.isActive()) return;
+    if (IS_PRACTICE) return this.say('Not started: practice is only for buttons. Try this with a small amount on a preview.');
     const { status, address } = account;
     const why = notReady();
     if (why) return this.say(`Not started: ${why}. Press Start again after that.${this.state === 'interrupted' ? ` ${this.left()}` : ''}`);
