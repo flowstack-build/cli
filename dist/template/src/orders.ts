@@ -17,6 +17,7 @@ const LOOKUP_TIMEOUT = 10_000;
 /** In dollars. Hyperliquid takes a smaller order only if it closes all of a position. */
 const SMALLEST = 10;
 const CLOSE_ALL = 'Closing all of the position does not wait for this.';
+const GONE = 'This position is not there any more.';
 /** How many finished requests stay on the page. A strategy makes hundreds in an hour. */
 const KEPT = 20;
 /** All that an order can say here. The client ignores other fields without a word: a market order with a `triggerPrice` sells at once. */
@@ -37,8 +38,10 @@ export type PlaceOptions = {
   purpose?: string;
   /** What the page shows, or is still reading. An order that opens or grows a position is not sent if Hyperliquid has another one by now. */
   leverage?: number | Promise<Leverage | undefined>;
-  /** Runs once the request is on the page, so it may take a while. If it throws, nothing is sent. */
-  confirm?: () => Promise<void>;
+  /** For a size that was calculated from a position: that position, as the trader saw it. If it is not the same any more, or may not be, nothing is sent. Only for market orders. */
+  position?: Position;
+  /** It was there in 0.5.0. This stops a build that still gives it, because nothing would run it: use `position`. */
+  confirm?: never;
   /** Runs right before the order is sent, for example to save its ID. If it throws, nothing is sent. */
   beforeSend?: (clientOrderId: string) => void;
 } & ({ isClick: true; signal?: AbortSignal } | { isClick?: false; signal: AbortSignal });
@@ -120,6 +123,8 @@ export class OrderDesk {
     return this.requests.some(request => request.purpose === purpose && isOpen(request));
   }
 
+  private isPending(purpose: string) { return this.requests.some(request => request.purpose === purpose && request.state === 'pending'); }
+
   /**
    * Why what this page and Hyperliquid showed at the moment `asOf` may not be everything yet, or undefined. A request in any
    * coin counts, also a cancel or a trader's click: a strategy may have one maximum over all of them.
@@ -191,9 +196,12 @@ export class OrderDesk {
    * open orders as Hyperliquid itself, in all coins. `isClick` is only for a trader's own click on a button, which goes out
    * without that. Any other order needs a `signal`: nothing is sent once it is aborted.
    */
-  async place(order: NewOrder, title: string, { purpose = 'ticket', leverage, isClick, signal, confirm, beforeSend }: PlaceOptions): Promise<OrderRequest | undefined> {
+  async place(order: NewOrder, title: string, options: PlaceOptions): Promise<OrderRequest | undefined> {
+    const { purpose = 'ticket', leverage, isClick, signal, position, beforeSend } = options;
     const { exchange, address } = this.account;
-    const canSend = () => this.account.status === 'connected' && this.account.exchange === exchange && !signal?.aborted && !this.isBusy(purpose);
+    // A copy, because the client changes its own. What is in the way of such an order is told by `checkSize`.
+    const seen = position && { ...position };
+    const canSend = () => this.account.status === 'connected' && this.account.exchange === exchange && !signal?.aborted && !(seen ? this.isPending(purpose) : this.isBusy(purpose));
     if (!exchange || !address || !canSend()) return;
     if (!isClick && !order.reduceOnly && !this.problemWith(order)) {
       const onHold = await this.checkHoldings(exchange, address);
@@ -205,6 +213,10 @@ export class OrderDesk {
     let clientOrderId: string;
     const wanted = order;
     try {
+      // Such as from `positions.find()`. Without this, the order would go out unprotected, and open a new position.
+      if ('position' in options && !position) throw new Error(GONE);
+      // One that waits for its price is in no size yet, so each press would place one more.
+      if (seen && order.type !== 'market') throw new Error('Only a market order can take its size from a position. Look at the open orders in this coin first, and then place this one without `position`.');
       if (leverage !== undefined && !order.reduceOnly && !this.onlyShrinks(order)) await this.checkLeverage(address, order.symbol, leverage, isClick);
       // The next price is usually there within a second.
       for (let i = 0; order.type === 'market' && this.account.hasOldPrices && !signal?.aborted; i++) {
@@ -212,8 +224,8 @@ export class OrderDesk {
         await new Promise(done => setTimeout(done, 100));
       }
       // Last, so that its answer is as new as it can be.
-      if (confirm) await confirm();
-      if (confirm && order.type === 'market' && this.account.hasOldPrices) throw new Error('The last price is some seconds old. Try again.');
+      if (seen) await this.checkSize(request, seen, order);
+      if (seen && order.type === 'market' && this.account.hasOldPrices) throw new Error('The last price is some seconds old. Try again.');
       if (signal?.aborted) throw new Error('It was stopped first.');
       if (this.account.status !== 'connected' || this.account.exchange !== exchange) throw new Error('The connection was lost. Try again.');
       const problem = this.problemWith(order);
@@ -224,10 +236,7 @@ export class OrderDesk {
       clientOrderId = id;
       beforeSend?.(id);
     } catch (error) {
-      // Not `settle`: nothing was sent, so no other order has to wait for it.
-      Object.assign(request, { state: 'notSent', message: `Not sent: ${safeMessage(error)}` });
-      this.onChange();
-      return request;
+      return this.refuse(request, safeMessage(error));
     }
 
     const unanswered = { clientOrderId, account: address, symbol: order.symbol, reduceOnly: order.reduceOnly, purpose, title };
@@ -245,6 +254,13 @@ export class OrderDesk {
       return message;
     });
     if (request.state === 'unknown') await Promise.race([request.check(), new Promise(done => setTimeout(done, CHECK_TIMEOUT))]);
+    return request;
+  }
+
+  /** Not `settle`: nothing was sent, so no other order has to wait for it. */
+  private refuse(request: OrderRequest, reason: string) {
+    Object.assign(request, { state: 'notSent', message: `Not sent: ${reason}` });
+    this.onChange();
     return request;
   }
 
@@ -308,30 +324,24 @@ export class OrderDesk {
   }
 
   /**
-   * Closes `partOf()` a position at the market price. `position` has the size that the trader saw: if it is another one by now,
-   * nothing is sent. Nor is a second part in this coin until both this page and Hyperliquid show what the first one left. After "I
-   * checked it", that is a minute, which is an estimate: an order can arrive later, and then more is closed. `close` never waits.
+   * Closes `partOf()` a position at the market price, and `addPart` grows it by that. Of both, nothing is sent unless this page and
+   * Hyperliquid show the size in `position`, with no order without an answer in this coin. After "I checked it", that is a minute, which
+   * is an estimate: an order can arrive later, and then it counts twice. `close` never waits.
    */
-  closePart(position: Position, share: number) {
-    if (share === 1) return this.close(position);
-    const { symbol, side, contracts } = position;
-    const amount = this.partOf(position, share);
-    const check = () => {
-      const problem = this.problemWithPart(contracts, share, amount, this.market(symbol)) ?? this.waitsForPart(symbol, side, contracts);
-      if (problem) throw new Error(problem);
-    };
-    const confirm = async () => {
-      check();
-      const reading = this.holdings.read(this.account.address!, performance.now());
-      const { positions, asOf } = await within(reading, CHECK_TIMEOUT, 'Hyperliquid did not say in time how large the position is now. Try again.')
-        .catch(error => { throw new Error(`${safeMessage(error)} ${CLOSE_ALL}`); });
-      const real = positions.find(({ coin }) => isSame(coin, this.market(symbol)?.coin ?? ''))?.size ?? 0;
-      if (asOf < this.settledIn(symbol) || real.toFixed(8) !== (side === 'long' ? contracts : -contracts).toFixed(8)) {
-        throw new Error(`This page does not show the same size as Hyperliquid yet. Try again in a moment, or reload the page if that takes minutes. ${CLOSE_ALL}`);
-      }
-    };
-    const order = { symbol, side: side === 'long' ? 'sell' : 'buy', type: 'market', amount, reduceOnly: true } as const;
-    return this.place(order, `Close ${amount} of ${contracts} ${symbol} ${side}`, { purpose: `close part ${symbol}`, isClick: true, confirm, beforeSend: check });
+  async closePart(position: Position, share: number) { return share === 1 && position ? this.close(position) : this.changePart(position, share, true); }
+
+  /** It keeps the coin's leverage and margin type at Hyperliquid, which are those of the position. Give the `leverage` that your page shows, if it does. */
+  async addPart(position: Position, share: number, { leverage }: Pick<PlaceOptions, 'leverage'> = {}) { return this.changePart(position, share, false, leverage); }
+
+  private changePart(position: Position, share: number, reduceOnly: boolean, leverage?: PlaceOptions['leverage']) {
+    const { status, address } = this.account;
+    if (!position) return address && status === 'connected' ? this.refuse(this.add('gone', '', reduceOnly ? 'Close a part' : 'Add a part', address), GONE) : undefined;
+    const { symbol, side, contracts } = position, amount = this.partOf(position, share), purpose = `${reduceOnly ? 'close' : 'add'} part ${symbol}`;
+    const title = `${reduceOnly ? `Close ${amount} of` : `Add ${amount} to`} ${contracts} ${symbol} ${side}`;
+    const problem = this.problemWithPart(contracts, share, amount, reduceOnly, this.market(symbol));
+    if (problem && address && status === 'connected' && !this.isPending(purpose)) return this.refuse(this.add(purpose, symbol, title, address), problem);
+    const order = { symbol, side: (side === 'long') === reduceOnly ? 'sell' : 'buy', type: 'market', amount, reduceOnly } as const;
+    return this.place(order, title, { purpose, isClick: true, position, leverage });
   }
 
   private settledIn(symbol: string) {
@@ -343,36 +353,54 @@ export class OrderDesk {
   /** Each order that was checked has a wait of its own, which only its own answer ends. */
   private settleIn({ account, symbol }: OrderRequest, ms: number, checked = '') { this.settledAt.here.set(`${account} ${symbol} ${checked}`, performance.now() + ms); }
 
-  /** Why this part can never be closed alone. */
-  private problemWithPart(contracts: number, share: number, amount: number, market?: Market): string | undefined {
-    if (!(share > 0 && share < 1)) return 'A part is more than 0 and less than 1, such as 0.5 for half.';
-    if (!market) return 'This market is not listed any more, so only all of the position can be closed.';
+  /** Why this part can never be ordered alone. */
+  private problemWithPart(contracts: number, share: number, amount: number, isClose: boolean, market?: Market): string | undefined {
+    if (!(share > 0 && share <= 1)) return 'A part is more than 0 and at most 1, such as 0.5 for half.';
+    if (!market) return `This market is not listed any more, so ${isClose ? 'only all of the position can be closed' : 'nothing can be added'}.`;
     const { coin, price, sizeDecimals } = market;
-    const step = Number(`1e-${sizeDecimals}`);
-    if (!amount) return `That part is too small: ${coin} sizes go in steps of ${step}. Close all of the position instead.`;
+    const step = Number(`1e-${sizeDecimals}`), most = (isClose ? contracts - step : contracts) * price;
+    const instead = isClose ? most >= SMALLEST ? 'Close a larger part, or all of it.' : 'Close all of it instead.' : most >= SMALLEST ? 'Add a larger part.' : 'Order at the ticket instead.';
+    if (!amount) return `That part is too small: ${coin} sizes go in steps of ${step}. ${instead}`;
     // Without a price, Hyperliquid itself decides.
-    if (amount * price < SMALLEST) return `${amount} ${coin} is worth about $${(amount * price).toFixed(2)}. Hyperliquid takes less than $${SMALLEST} only to close all of a position, so close ${(contracts - step) * price >= SMALLEST ? 'a larger part, or all of it' : 'all of it instead'}.`;
+    if (amount * price < SMALLEST) return `${amount} ${coin} is worth about $${(amount * price).toFixed(2)}, and Hyperliquid takes less than $${SMALLEST} only to close all of a position. ${instead}`;
   }
 
-  /** Why no part of this position can go out at this moment, as far as this page knows. */
-  private waitsForPart(symbol: string, side: Position['side'], contracts: number): string | undefined {
+  /** Throws unless this page and Hyperliquid both show the size that an order was calculated from, and nothing else can still change it. */
+  private async checkSize(request: OrderRequest, seen: Position, { symbol }: NewOrder) {
+    const check = () => {
+      const reason = this.waitsForSize(request, seen, symbol);
+      if (reason) throw new Error(reason);
+    };
+    check();
+    const reading = this.holdings.read(this.account.address!, performance.now());
+    const { positions, asOf } = await within(reading, CHECK_TIMEOUT, 'Hyperliquid did not say in time how large the position is now. Try again.')
+      .catch(error => { throw new Error(`${safeMessage(error)} ${CLOSE_ALL}`); });
+    const real = positions.find(({ coin }) => isSame(coin, this.market(symbol)?.coin ?? ''))?.size ?? 0;
+    if (asOf < this.settledIn(symbol) || real.toFixed(8) !== (seen.side === 'long' ? seen.contracts : -seen.contracts).toFixed(8)) {
+      throw new Error(`This page does not show the same size as Hyperliquid yet. Try again in a moment, or reload the page if that takes minutes. ${CLOSE_ALL}`);
+    }
+    check();
+  }
+
+  /** Why an order with a size from this position cannot go out at this moment, as far as this page knows. */
+  private waitsForSize(own: OrderRequest, { side, contracts }: Position, symbol: string): string | undefined {
     const { address, exchange, isUpToDate } = this.account;
     const isHere = (order: { symbol: string; account: string }) => order.symbol === symbol && order.account === address;
-    // Also an order that only closes. The part that asks is pending too, and two of them never are.
-    const isInTheWay = ({ state, purpose, check }: OrderRequest) => state === 'pending' ? purpose !== `close part ${symbol}` : state === 'unknown' && !!check;
+    // Also an order that only closes. Of two that wait here together, the older one goes out.
+    const isInTheWay = ({ id, state, clientOrderId, check }: OrderRequest) => state === 'pending' ? id < own.id || (id > own.id && !!clientOrderId) : state === 'unknown' && !!check;
     let open = this.requests.find(request => isHere(request) && isInTheWay(request));
     const elsewhere = open ? undefined : unansweredOrders().find(isHere);
     // The tab that sent it may be closed by now, so the trader has to be able to check it here.
     if (elsewhere) this.requests = [...this.requests, open = this.takeOver(elsewhere)];
-    if (open) return `"${open.title}" has no clear answer yet, and together they could close more than you want. Wait for it, or check it in the list of sent orders. ${CLOSE_ALL}`;
+    if (open) return `"${open.title}" has no clear answer yet, and together they could do more than you want. Wait for it, or check it in the list of sent orders. ${CLOSE_ALL}`;
     const wait = this.settledIn(symbol) - performance.now();
-    const seconds = `${Math.ceil(wait / 1_000)} seconds`;
-    if (wait > MOMENT) return `An order without an answer may still arrive, in rare cases even much later. You can close a part again in ${seconds}. Look at the size of your position first. ${CLOSE_ALL}`;
+    const count = Math.ceil(wait / 1_000), seconds = `${count} second${count === 1 ? '' : 's'}`;
+    if (wait > MOMENT) return `An order without an answer may still arrive, in rare cases even much later. You can press it again in ${seconds}. Look at the size of your position first. ${CLOSE_ALL}`;
     if (wait > 0) return `The last order may just have changed the size. Try again in ${seconds}. ${CLOSE_ALL}`;
     if (!isUpToDate) return `The trading server is still reading your positions. Try again in a moment. ${CLOSE_ALL}`;
     const held = exchange?.store.positions.find(held => held.symbol === symbol && held.side === side && held.contracts > 0);
-    if (!held) return 'This position is not open any more.';
-    if (held.contracts !== contracts) return `The position changed from ${contracts} to ${held.contracts}. Press again if you still want to close a part of it.`;
+    if (!held) return GONE;
+    if (held.contracts !== contracts) return `The position changed from ${contracts} to ${held.contracts}. Press it again if you still want that.`;
   }
 
   /** Closes a whole position at the market price. */

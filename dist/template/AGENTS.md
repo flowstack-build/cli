@@ -79,8 +79,7 @@ Everything comes from Hyperliquid's public API, straight from the browser, with 
   the fastest price), `l2Book` (order book), `trades`, `candle`, and `allMids` (all prices, every 10 seconds or so).
 - For an order book on screen, use `{ type: 'l2Book', coin, fast: true }`: 5 levels
   a side, about twice a second. Without `fast`: 20 levels, but up to 20 seconds old.
-- Use the one `stream` in `src/main.ts` for everything. Hyperliquid allows each IP address 10 connections
-  and 1,000 subscriptions, over all tabs.
+- Use the one `stream` in `src/main.ts` for everything. Hyperliquid allows each IP address 10 connections and 1,000 subscriptions, over all tabs.
 - Unsubscribe a panel when its market changes, and clear its old numbers.
 - After a reconnect, the stream sends only what is new. In `showStatus()`, clear every panel and load its
   history again, as it does for the chart. Otherwise old numbers look live, and history has a hole.
@@ -88,7 +87,6 @@ Everything comes from Hyperliquid's public API, straight from the browser, with 
 - `trades` starts with the last 30, oldest first, and again after every reconnect. On a quiet market they can
   be a day old, so show each trade's time. Count or alert only on trades with a later `time` than the last one
   in a panel's first message, and never compare it with the device's clock.
-- Funding is paid every hour. While the rate is above zero, long positions pay the short ones, and below zero the short ones pay.
 - For a price alert, use `activeAssetCtx` or `bbo` of that market, not `allMids`. Fire once when the price
   crosses the level, and say on the page that it works only while the page is open.
 - Subscribe only to coins that `fetchMarkets()` returned. An unknown coin makes Hyperliquid close the whole connection.
@@ -120,7 +118,7 @@ const request = await desk.place({ symbol, side: 'buy', type: 'limit', amount: 0
 request?.state;                       // see below. Undefined: nothing was sent.
 request?.message;                     // why, in words to show
 await desk.close(position);           // one of positions
-await desk.closePart({ ...position }, 0.5); // half of it, see below
+await desk.closePart(position, 0.5);  // half of it, and desk.addPart(position, 0.1) adds a tenth: see below
 await desk.cancel(order);             // one of orders
 onTradingChange(() => redraw());      // after every change to any of these
 
@@ -148,7 +146,6 @@ These rules are for every change. Code that orders without a click has [more of 
   in `src/trade-panel.ts` does. Name the coin, the side and the size in it, and close a copy, `{ ...position }`, because the
   client changes its own. The question goes away when its text changes, so never put a live number in it. If the owner wants
   no question, leave it out, tell them what a wrong tap costs, and keep the `RowList`.
-- Keep the buttons of your own rows at the right or below the text, so that "Go back" never covers "Confirm".
 - Give every action of a row a different `label` that never changes, so without a number.
 - Show each request with its `message`. An order is placed only once its state is `confirmed`:
   - `confirmed`: accepted, not filled. Even a market order can fill in part, also one that closes: its `message` says so.
@@ -160,11 +157,12 @@ These rules are for every change. Code that orders without a click has [more of 
   - `unknown`: no answer came, and the order may exist. Never send it again by yourself: offer `check()` and let the trader decide.
     After a reload it is in `desk.requests` again. A cancel has no `check()`: cancel again if the order is still in `orders`.
   - `canceled`: a check found the order canceled. A part of it may have filled before.
-- **Close a part of a position only with `desk.closePart(position, share)`**, such as 0.5 for half. An order that only closes goes out also
-  while an earlier one has no answer or is not in `positions` yet, so `desk.close()` or `desk.place()` with half the size, pressed twice,
-  closes everything. `closePart` rounds down, and sends nothing until this page and Hyperliquid show what the last order left, nor if the size
-  is not the one in `position` any more. Its request is `notSent` then, and the `message` says why and what to do. In the `actions` of
-  the positions in `src/trade-panel.ts`:
+  - `onHold`: an order with a `signal` in place of `isClick` was not sent, because the page may be late. It is not in `desk.requests`, so show
+    its `message` with `notice()` from `src/row-list.ts`. Buttons use `isClick` and never get it.
+- **A size that comes from a position goes out only through `desk.closePart(position, 0.5)` or `desk.addPart(position, 0.1)`**, where 0.01 is 1 %
+  and 1 is all of it, or at market through `desk.place()` with the option `position`, such as to turn one around. Anything else orders twice when
+  it is pressed again while an order has no answer or the page is late. These send nothing until this page and Hyperliquid show the size in
+  `position`: the request is `notSent` then, and its `message` says why. In the `actions` of `src/trade-panel.ts`:
   ```ts
   {
     label: 'Close half',
@@ -173,17 +171,23 @@ These rules are for every change. Code that orders without a click has [more of 
     run: () => this.canTrade() && desk.closePart(position, 0.5),
   }
   ```
-  Keep "Close at market" next to it, and never disable that one because of a part: it must work at all times. Keep the list of sent orders
-  on the page too: a part without an answer holds up the next one until the trader has pressed "I checked it" there, and for one minute
-  after that. That minute is an estimate: a lost order can arrive later, and then more than the part is closed. Nor can a page prevent that
-  two devices close half in the same second, and then all is closed: say so if the owner's traders use two.
+  For a tenth more, write "Add … to" in the question, and use `add part` and `desk.addPart(position, 0.1)`.
+  Never disable "Close at market" because of a part: it works at all times. Keep the list of sent orders on the page: an order without an answer
+  holds up every part in its coin until the trader has pressed "I checked it" there, and for a minute after that. If it arrives even later, or two
+  devices press in the same second, it counts twice. After "Close at market", it can open a position again, and one that turns it around even one of
+  double the size: say so at every button whose order can open or grow a position.
+- For a limit order such as "take half at 2,100", look for one in the coin's `orders` first, and place none while one in this coin has no
+  answer, or each press adds one. Place it without `position`.
+- An add keeps the position's leverage and margin type. A stop loss for the whole position covers it, and one with a size of its own does not grow.
+- If your page shows only some coins, still show the positions and orders in all others, with their buttons.
 - Hyperliquid refuses orders below $10, except one that closes all of a position. Say so at your own buttons and size fields.
+- An open position also pays or gets funding, every hour. While the rate is above zero, long positions pay the short ones, and below zero
+  the short ones pay: the position's size times the oracle price times the rate.
 - In `prices`, only the market on screen is new every second. The others can be 10 seconds old: say so next to what you calculate from them.
 - `desk.place()` refuses an order with a field or type that this app cannot send, with a size or price between two steps,
   while prices are paused, and for a market that is not listed or has no price. `desk.problemWith(order)` and
   `desk.blocked(coin)` give the reason before you send. Orders that are `reduceOnly` need no live price and are rounded to
-  the steps. Round a size that you calculate with `Number(size.toFixed(prices.markets.get('BTC').sizeDecimals))`, with `prices` from
-  `src/trading.ts`.
+  the steps. Round other sizes with `Number(size.toFixed(prices.markets.get('BTC').sizeDecimals))`, with `prices` from `src/trading.ts`.
 - A stop loss is an order of type `stop_market`, and a take-profit one of type `take_profit_market`, with the trigger in
   `price` and `reduceOnly: true`. One with the size of the whole position closes whatever the position is by then, and its
   `amount` in `orders` is 0: show "whole position". It fills up to 10% away from its trigger. If the price jumps further at
@@ -192,12 +196,9 @@ These rules are for every change. Code that orders without a click has [more of 
   send the new one only if that request is `confirmed`. Read `positions` first even then: a part may have filled.
 - A market's `price` is NaN while Hyperliquid has none and after a reconnect. Never fall back to 0, the mark price or the
   last price. A market order can fill up to 5% away from the mark price. Keep the text that says so by the ticket.
-- Place orders on a click, never on Enter, and clear the size after sending. Read typed numbers with `readNumber()`, from fields of
-  type `text`, never `number`: the mouse wheel changes those.
-- To keep the size after an order, for the next one, change `src/trade-panel.ts` so: `place()` returns the promise of `desk.place()`, both
-  buttons call it as `$('buy').onclick = () => orderOnce($('buy'), () => this.place('buy'))`, and only then remove the line that clears the size.
-  Quick taps on Buy and Sell in turn then send one order of each. The note under the buttons shows the worth of the next order, so
-  point to the list of sent orders below for the result.
+- Order on a click, never on Enter, and clear the size after it. Read numbers with `readNumber()` from fields of type `text`: a mouse wheel changes `number`.
+- To keep the size after an order, change `src/trade-panel.ts` so: `place()` returns the promise of `desk.place()`, both buttons call it as
+  `$('buy').onclick = () => orderOnce($('buy'), () => this.place('buy'))`, and only then remove the line that clears the size.
 - Hyperliquid keeps a leverage for each coin, mostly 3x to 20x on a new account, and it can change elsewhere. The ticket shows it, says
   what it means, and gives it to each order, `{ isClick: true, leverage: 5 }`: if it is another one by then, nothing is sent, unless the
   order only makes a position smaller. Keep that, and do the same in your own forms: give the promise of `fetchLeverage(account.address, 'BTC')`,
@@ -206,12 +207,10 @@ These rules are for every change. Code that orders without a click has [more of 
   heard. The most is a market's `maxLeverage`. It counts for open positions and orders too: say so there.
 - A button that shows a price, such as a row of an order book, must order at the price that the trader saw: keep it in a
   variable on `pointerdown`, and use that one in `click`.
-- Keep Buy and Sell in place: add new rows and messages below them, give everything above them a fixed height, and never
-  scroll the page smoothly from code.
+- Keep Buy and Sell in place: new rows and messages go below them, all above has a fixed height, and code never scrolls smoothly.
 - A browser test, such as with Playwright, has to wait 1.3 seconds before each click in a `RowList`, also after the row was scrolled.
 - After the device slept, the status is `waking` until prices, positions and orders are read again, and nothing can be sent.
-  Then `account.exchange` is a new object, so never keep it in a variable. Keep the line with `beat()` in `src/main.ts`, or a
-  hidden tab counts as asleep.
+  Then `account.exchange` is a new object, so never keep it in a variable. Keep the line with `beat()` in `src/main.ts`, or a hidden tab counts as asleep.
 - The private key goes to `account.connect()` and nowhere else: not to `api/`, another server, a log, a URL or a message.
   Show errors through `safeMessage()`. Keep the text on screen that says where the key is, and the button that removes it.
 - Any script in the page can read that key. Put text from outside, such as a trader's name, on the page only with
@@ -233,10 +232,11 @@ These rules are for every change. Code that orders without a click has [more of 
   accounts, the page says what is on spot and how the trader moves it at Hyperliquid. This app cannot move it.
 - **On localhost, trading is always practice, and on flowstack.build it is always real.** There is no switch, and there must never be one.
   `npm run dev` puts `dev/practice.ts` in place of `src/signing-client.ts`: a made-up account with three positions, one of them below $10,
-  at live prices. Try every button there first, with each choice that the bar on top offers for the next orders, such as an answer that
-  gets lost. That is where buttons order twice.
+  at live prices. Before every push, press each trading button there twice, with each choice that the bar on top offers for the next orders, and
+  again after "I checked it". Then look at the size of the position: that is where buttons order twice.
 - Practice does not prove that an order works at Hyperliquid. It has no wallets, stop losses, fees, funding or strategies, and its balance stays
-  the same. It cannot test two tabs or a reload either: each page starts with an account of its own. So push a branch after it, and make the first real try there with a small amount. Tell the owner that this is real money.
+  the same. Nor can it test two tabs or a reload. So push a branch after it, and make the first real try there with a small amount. Tell the
+  owner that this is real money.
 - Never import anything from `dev/` in `src/`, and keep the plugin `practice` in `vite.config.ts` as it is: it keeps practice out of the build.
 
 ### Orders without a click
@@ -353,8 +353,7 @@ export default async function handler(request: RouteRequest): Promise<Response> 
 - Each request gets up to 2 seconds of CPU. Waiting on `fetch` does not count. Beyond that the visitor gets an error, and
   `app_logs` says that the app stopped. Do long calculations in the page. An app with many requests a minute gets less for each: 150 ms
   ([limits](https://flowstack.build/docs/limits)), so hash passwords only in `POST` requests. A stream from `api/` is
-  one request for as long as it lasts, so a long one can end without a line in the log. Let the page
-  reconnect, as `EventSource` does by itself.
+  one request for as long as it lasts, so a long one can end without a line in the log. Let the page reconnect, as `EventSource` does by itself.
 - A route can send 1,000 requests while it answers one. Those after that fail with `Too many subrequests`, but not in `npm run dev`.
   Exchanges allow far fewer, so load many markets with one request, such as Hyperliquid's `metaAndAssetCtxs`, not with one for each.
 - Code outside the function also runs once during the deploy. If it throws, calls `fetch`, sets a timer or creates a random value
@@ -449,6 +448,9 @@ export default async function alerts(request: Request, env: Record<string, strin
   report only a crossing since the previous run. What has to remember, such as a bot that trades on paper, belongs in a route of
   [a server of the app's own](#a-server-of-the-apps-own), which has SQLite: `path` can name that route too.
 - A run can be late or missing, so never use a job for something that must happen on time.
+- **When you make a job, offer the owner a message for when it breaks.** Flowstack writes to Discord, Slack or Telegram when a job of the live app has
+  failed 3 times in a row, and once more when it works again. It needs no code: the owner adds `FLOWSTACK_JOB_ALERTS=<address>` to `.env`, and you store
+  the list as for [keys](#keys-and-settings-for-api-routes) and deploy. https://flowstack.build/docs/scheduled-jobs.md says how to get the address of each.
 - `app_logs` counts every run of a job by HTTP status, with the first and the last time. So do not log that a run found nothing: the
   log shows only the last 100 requests that logged something.
 - Removing a job from `vercel.json` stops it with the next deploy.

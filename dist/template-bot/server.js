@@ -11,7 +11,7 @@ async function answerWithRun(res) {
     res.json({ ok: true });
   } catch (error) {
     // The reason is in the app's log, and not in the answer.
-    console.error(error.message);
+    console.error(error);
     res.status(502).json({ error: 'The run failed.' });
   }
 }

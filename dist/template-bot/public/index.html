@@ -23,6 +23,7 @@
   <h1>flowstack-starter</h1>
   <p><b>Paper trading: play money at real prices. No order is ever placed.</b> <span id="rule"></span> All times are in UTC.</p>
   <p id="problem" role="alert" hidden></p>
+  <p id="off" hidden></p>
   <p id="preview" hidden>This is not the live bot, so it does nothing by itself. Its first run goes through the last hours. <button id="run">Run the bot once</button></p>
   <dl>
     <div><dt>Balance</dt><dd id="balance">-</dd><small id="start"></small></div>
@@ -54,7 +55,7 @@
       find(id).replaceChildren(...rows.length ? [row('th', heads), ...rows.map(cells => row('td', cells))] : [row('td', [empty])]);
     }
 
-    function show({ now, isLive, rule, isExample, fee, slippage, lastRun, accounts, trades, totals, missed, alerts }) {
+    function show({ now, isLive, hasJob, rule, isExample, fee, slippage, lastRun, accounts, trades, totals, missed, alerts }) {
       const worth = ({ cash, position, close }) => position ? position.size * close : cash;
       const balance = accounts.reduce((sum, account) => sum + worth(account), 0);
       const start = accounts.reduce((sum, account) => sum + account.start, 0);
@@ -67,10 +68,14 @@
       find('last-run').textContent = time(lastRun?.time);
       find('alerts').textContent = !alerts.service ? 'no alerts set up' : !isLive ? 'only the live app sends alerts' : `alerts to ${alerts.service}, ${alerts.waiting} waiting`;
       find('preview').hidden = isLive;
+      // Without a job in vercel.json, nobody expects a run. With one, a run that is missing is a problem.
+      const isOff = isLive && !hasJob;
+      find('off').hidden = !isOff;
+      find('off').textContent = `The bot is switched off: vercel.json has no job for it. ${lastRun ? `Its last run was on ${time(lastRun.time)}.` : 'It has never run.'}`;
       say([
-        lastRun?.failed && `The last run failed for ${lastRun.failed}. The app's log says why, and the next run catches up.`,
-        alerts.failed > 0 && `The last alert to ${alerts.service} could not be sent. The app's log says why, and the next run tries it again.`,
-        isLive && !(now - lastRun?.time < 180_000) && 'The bot has not run in the last three minutes. A new app needs some minutes for its first run.',
+        lastRun?.failed && `The last run failed for ${lastRun.failed}. The app's log says why${isOff ? '' : ', and the next run catches up'}.`,
+        alerts.failed > 0 && `The last alert to ${alerts.service} could not be sent. The app's log says why${isOff ? '' : ', and the next run tries it again'}.`,
+        isLive && hasJob && !(now - lastRun?.time < 180_000) && 'The bot has not run in the last three minutes. A new app needs some minutes for its first run.',
       ].filter(Boolean).join(' '));
       fill('markets', ['Market', 'Worth', 'Holds', 'Last price'], accounts.map(account => [account.market, money(worth(account)),
         account.position ? `${number(account.position.size)}\nbought at ${number(account.position.price)}` : 'nothing', account.time ? `${number(account.close)}\n${time(account.time)}` : 'no run yet']));

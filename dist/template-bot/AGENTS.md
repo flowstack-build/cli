@@ -14,14 +14,14 @@ Everything that is only in memory is then gone. Every `time` in the code and the
 | `strategy.js` | The rule, the markets, the length of a candle, the play money, fee and slippage | **Almost every wish of the user** |
 | `strategy.test.js` | What the rule does with some prices | Every change of the rule |
 | `bot.js` | One run, and the numbers for the page | Other kinds of trades, such as half of the money or short |
-| `bot.test.js` | Checks each candle, fee and transaction | Leave it. It has to pass with every rule |
+| `bot.test.js` | Checks each candle, fee and transaction | Only together with `bot.js` or `kraken.js`: [what has to stay true](#other-kinds-of-trades-or-other-prices) |
 | `kraken.js` | Loads the candles | Another exchange |
 | `alerts.js` | Messages to Discord or Telegram | Other texts |
 | `database.js` | The tables | New data to keep |
 | `local.js` | Lets the bot on this computer take the values for alerts only from `.env` | New values: add their names |
 | `server.js` | The addresses `/api/run`, `/api/run-once` and `/api/state` | Rarely |
 | `public/index.html` | The page, without a build | What the user wants to see |
-| `vercel.json` | How often the bot runs, at most once a minute, in UTC | Rarely |
+| `vercel.json` | How often the bot runs, at most once a minute, in UTC. Without `crons`, the page says that the bot is off | Rarely |
 
 ## Change the rule
 
@@ -41,6 +41,16 @@ A bot that has run already keeps its trades and its play money. What a change do
 - **`FEE`, `SLIPPAGE`:** count from the next order on. Old trades keep theirs.
 - **A market:** a new one, such as `XRP/USD`, starts with `START_BALANCE`. A removed one leaves the page with its trades and result, and goes on if it comes back.
 - **To start again from nothing,** give the file in `database.js` another name. Tell the user first: the page then no longer shows the old trades.
+
+## Other kinds of trades, or other prices
+
+`bot.test.js` passes with every rule in `strategy.js`, so never change it for a rule. A bot that goes short, uses a part of the money, or takes something else than Kraken's candles needs
+changes in `bot.js` or `kraken.js`. Then change the test with them, in the same commit, and tell the user what you changed in it.
+
+- **Keep for every bot:** each candle or price counts once, also if two runs come at once. A run that fails saves nothing, and the next one makes up for it. Time that is lost for
+  good is in `missed`. Every order pays `FEE` and `SLIPPAGE`, and the play money is what the saved trades add up to.
+- **Only for this example:** the answer that `fetch` gives in the test, which is Kraken's, with 720 candles. And in `saved()`, that a buy takes all of the money and a sell ends the
+  position. Write there how your bot has to count, worked out on its own and not copied from `bot.js`.
 
 ## Never break this
 
@@ -80,7 +90,11 @@ its trades. Follow a deploy with the Flowstack MCP server's `deploy_status` with
 **Try a change on a branch:** its preview has a database of its own, trades nothing by itself, sends no alerts, and has the button, for everyone with the address. To see that the job
 itself works there, ask the user first, and then call the Flowstack MCP server's `run_job` with `/api/run`.
 
-## Alerts
+## Messages to the user
+
+There are two kinds, and the user may not know of either. **Once the bot is online, offer both by yourself.** Only the live app sends them.
+
+### For each trade
 
 1. Ask the user to write the values into a file `.env` in this folder, and never into the chat:
    - **Discord:** `DISCORD_WEBHOOK_URL=...`, the address of a webhook. It is in the settings of a channel, under Integrations, then Webhooks.
@@ -89,7 +103,18 @@ itself works there, ask the user first, and then call the Flowstack MCP server's
 2. `npm run test-alert` sends one message.
 3. Ask the user to store the file on GitHub with `gh secret set FLOWSTACK_VALUES < .env`. It replaces the whole list, so keep `.env` complete. Then push, or run the latest deploy again with `gh run rerun <id>`. An older one gets today's values too, but puts its old code live.
 
-Only the live app sends alerts, for trades from then on. If one fails, the next run tries it again. In rare cases it can come twice, with the same number.
+They come for trades from then on. If one fails, the next run tries it again. In rare cases it can come twice, with the same number.
+
+### When the bot breaks
+
+Flowstack itself can write to Discord, Slack or Telegram when the job has failed 3 times in a row, so after about 3 minutes, and once more when it works again. That needs no code,
+only one more line in `.env`, which the user writes there. Then go on with step 3 above:
+
+- **Discord or Slack:** `FLOWSTACK_JOB_ALERTS=...`, the address of a webhook. On Discord, it can be the same as for the trades.
+- **Telegram:** `FLOWSTACK_JOB_ALERTS=https://api.telegram.org/bot<token>/sendMessage?chat_id=<number>`, with the two values from above.
+
+The log of the deploy then says who gets a message. `npm run test-alert` does not try this one. There are at most 10 in 24 hours, so no message does not prove that all is well.
+If a deploy fails, the bot goes on with the old version, and this sends nothing: wait for each deploy, and tell the user how it ended.
 
 ## When something is wrong
 
@@ -98,7 +123,7 @@ Only the live app sends alerts, for trades from then on. If one fails, the next 
   with `gh run list --event push --branch master` and `gh run rerun <id>`, for 30 days after its push. It takes one to three minutes, and uses the values of today. Cancel a deploy that is still running first.
 - **Then undo the mistake, or the next push brings it back:** `git revert --no-edit <commit>`, and push. Never use `git reset` or a force push.
 - Both ways leave the trades as they are, so the old code has to get along with `data.db` as it is now.
-- **To stop the bot,** remove `crons` from `vercel.json` and push. "Take offline" at https://app.flowstack.build also deletes its trades for good.
+- **To stop the bot,** remove `crons` from `vercel.json`, so that `{}` is left, and push. The page then says that the bot is off. "Take offline" at https://app.flowstack.build also deletes its trades for good.
 - There are no backups of `data.db`: https://flowstack.build/docs/own-server.md says how to keep a copy.
 
 ## What Flowstack cannot do

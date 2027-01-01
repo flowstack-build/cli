@@ -1,5 +1,6 @@
 // Runs the bot with made-up candles and a rule of its own, in a folder of its own. It passes whatever strategy.js decides, and has to go on passing:
-// no candle counts twice or is left out, and every trade costs what a real one would.
+// no candle counts twice or is left out, and every trade costs what a real one would. Kraken's answer and how the money is counted in `saved()` are
+// of this example: for other kinds of trades or prices, AGENTS.md says what may change here.
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';

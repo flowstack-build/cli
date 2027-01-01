@@ -9,7 +9,13 @@ export default async function volatility(request: RouteRequest): Promise<Respons
     return Response.json({ error: 'Use a Hyperliquid market name, such as BTC.' }, { status: 400 });
   }
   try {
-    const candles = await fetchCandles(coin, '1h', Date.now() - 24 * HOUR);
+    const load = () => fetchCandles(coin, '1h', Date.now() - 24 * HOUR);
+    // Hyperliquid's limit counts for everybody who uses this address of Cloudflare, and is often over a second later.
+    const candles = await load().catch(async error => {
+      if (error.status !== 429) throw error;
+      await new Promise(done => setTimeout(done, 1_000));
+      return load();
+    });
     if (candles.length < 2) return Response.json({ error: `Not enough price history for ${coin}.` }, { status: 404 });
     const high = Math.max(...candles.map(candle => candle.high));
     const low = Math.min(...candles.map(candle => candle.low));

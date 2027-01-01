@@ -99,11 +99,11 @@ export class RowList {
     const [text, confirm, back] = [document.createElement('span'), newButton('Confirm'), newButton('Go back')];
     // The rows below stay where they are.
     item.style.minHeight = `${item.offsetHeight}px`;
-    Object.assign(back.style, { left: `${button.offsetLeft}px`, top: `${button.offsetTop}px`, minWidth: `${button.offsetWidth}px`, minHeight: `${button.offsetHeight}px` });
+    Object.assign(back.style, { left: `${button.offsetLeft}px`, top: `${button.offsetTop}px`, minWidth: `min(${button.offsetWidth}px, 50%)`, minHeight: `${button.offsetHeight}px` });
     text.textContent = ask;
     element.append(text, confirm, back);
     item.append(element);
-    // "Confirm" goes to the other side when "Go back" would cover a part of it.
+    // A button over the whole row leaves half of it. "Confirm" goes to the other side when "Go back" would cover a part of it.
     const [one, other] = [confirm, back].map(choice => choice.getBoundingClientRect());
     if (one.left < other.right && other.left < one.right && one.top < other.bottom && other.top < one.bottom) confirm.style.marginLeft = 'auto';
     element.focus({ preventScroll: true });

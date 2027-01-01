@@ -7373,7 +7373,7 @@ import path26 from "node:path";
 import { parseArgs } from "node:util";
 
 // package.json
-var version = "0.5.0";
+var version = "0.6.0";
 var engines = {
   node: ">=22.12"
 };
@@ -19711,7 +19711,7 @@ function explain2({ result, is_unknown }, { isFresh }) {
   return [];
 }
 async function findLiveCheck({ directory }) {
-  const files = (await run("git", ["grep", "-lwF", "FLOWSTACK_LIVE", "--", ".", ":(exclude)*.md"], directory).catch(() => "")).split("\n").filter(Boolean);
+  const files = (await run("git", ["grep", "-lwF", "FLOWSTACK_LIVE", "--", ".", ":(exclude)*.md", ":(exclude,glob)**/dev/read-variables.ts"], directory).catch(() => "")).split("\n").filter(Boolean);
   return files.length ? [`The app's code asks for FLOWSTACK_LIVE, which is not set in a preview: ${files.slice(0, 3).join(", ")}. So the job may do less here than in the live app.`] : [];
 }
 function checkPath(path27) {

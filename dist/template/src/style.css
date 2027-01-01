@@ -58,6 +58,8 @@ button :is(a, a *, input, select, textarea) { pointer-events: auto; }
 main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 0; }
 
 .market { display: flex; flex-direction: column; min-width: 0; padding: var(--gap); gap: var(--gap); }
+/* Otherwise a part with a `min-height` of its own gets only that on a wide screen, and the next part covers its last buttons. */
+.market > * { flex-shrink: 0; }
 .quote { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px var(--gap); }
 .quote h2 { font-size: 14px; font-weight: 500; color: var(--muted); }
 .jump { float: right; margin-left: 20px; color: var(--text); font-size: 14px; font-weight: 500; }

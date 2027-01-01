@@ -3,6 +3,7 @@ import { alertService, sendAlerts } from './alerts.js';
 import { db } from './database.js';
 import { CANDLE_TIME, loadCandles } from './kraken.js';
 import { CANDLES, decide, FEE, IS_EXAMPLE, MARKETS, RULE, SLIPPAGE, START_BALANCE } from './strategy.js';
+import settings from './vercel.json' with { type: 'json' };
 
 /** Only the app at its main address is live, not a preview and not your computer. */
 export const isLive = Boolean(process.env.FLOWSTACK_LIVE);
@@ -47,10 +48,10 @@ const follow = db.transaction((market, candles, rule) => {
 export async function run(rule = decide) {
   const results = await Promise.allSettled(MARKETS.map(async market => follow.immediate(market, await loadCandles(market), rule)));
   const failed = MARKETS.filter((_, i) => results[i].status === 'rejected');
-  for (const market of failed) console.error(`${market}: ${results[MARKETS.indexOf(market)].reason.message}`);
+  for (const market of failed) console.error(`${market}:`, results[MARKETS.indexOf(market)].reason);
   db.prepare('INSERT OR REPLACE INTO last_run VALUES (1, ?, ?)').run(Date.now(), failed.join(', '));
   // The trades are saved by now, and an alert that fails must not stop anything.
-  await sendAlerts().catch(error => console.error(error.message));
+  await sendAlerts().catch(error => console.error(error));
   if (failed.length) throw new Error(`The run failed for ${failed.join(', ')}. The next one catches up.`);
 }
 
@@ -59,7 +60,7 @@ export function readState() {
   const accounts = Object.fromEntries(db.prepare('SELECT * FROM accounts').all().map(account => [account.market, { ...account, position: JSON.parse(account.position) }]));
   const ofMarkets = `FROM trades WHERE market IN (${MARKETS.map(() => '?')})`;
   return {
-    now: Date.now(), isLive, rule: RULE, isExample: IS_EXAMPLE, fee: FEE, slippage: SLIPPAGE,
+    now: Date.now(), isLive, hasJob: Boolean(settings.crons?.length), rule: RULE, isExample: IS_EXAMPLE, fee: FEE, slippage: SLIPPAGE,
     lastRun: db.prepare('SELECT time, failed FROM last_run').get(),
     accounts: MARKETS.map(market => accounts[market] ?? { market, start: START_BALANCE, cash: START_BALANCE, position: null }),
     trades: db.prepare(`SELECT * ${ofMarkets} ORDER BY time DESC, id DESC LIMIT 100`).all(...MARKETS),

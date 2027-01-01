@@ -15,7 +15,7 @@ const address = text => toDiscord(text) ?? toTelegram(text);
 export const alertService = address('')?.service;
 
 export async function send(text) {
-  if (!alertService) throw new Error('Alerts are not set up: see "Alerts" in AGENTS.md');
+  if (!alertService) throw new Error('Alerts are not set up: see "Messages to the user" in AGENTS.md');
   const { url, body } = address(text);
   // The address is a secret, and an error of fetch can have it in its text.
   const answer = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5_000) })

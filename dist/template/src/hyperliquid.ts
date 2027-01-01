@@ -27,8 +27,8 @@ export interface RawStats { markPx: string; midPx: string | null; prevDayPx: str
 /** A candle as Hyperliquid sends it, over HTTP and in the candle stream. */
 export interface RawCandle { t: number; s: string; i: string; o: string; h: string; l: string; c: string; v: string }
 
-class HyperliquidError extends Error {}
-const fail = (message: string): never => { throw new HyperliquidError(message); };
+class HyperliquidError extends Error { constructor(message: string, readonly status?: number) { super(message); } }
+const fail = (message: string, status?: number): never => { throw new HyperliquidError(message, status); };
 
 async function info<T>(body: object, signal?: AbortSignal): Promise<T> {
   const timeout = AbortSignal.timeout(10_000);
@@ -40,7 +40,7 @@ async function info<T>(body: object, signal?: AbortSignal): Promise<T> {
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (response.ok) return await response.json() as T;
-    if (response.status === 429) return fail('Hyperliquid is rate limiting this connection. Wait a minute and retry.');
+    if (response.status === 429) return fail('Hyperliquid is rate limiting this connection. Wait a minute and retry.', 429);
     return fail(`Hyperliquid returned an error (HTTP ${response.status}). It does this for unknown markets too.`);
   } catch (error) {
     if (signal?.aborted || error instanceof HyperliquidError) throw error;
