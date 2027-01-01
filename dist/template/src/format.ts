@@ -32,3 +32,6 @@ export function readNumber(typed: string): number {
   if (!/^(\d+[.,]?\d*|[.,]\d+)?$/.test(text)) throw new Error(`"${text}" is not a plain number. Type only digits and one decimal point, such as 1234.5.`);
   return Number(text.replace(',', '.'));
 }
+
+/** An address as wallets show it. */
+export const shortAddress = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;

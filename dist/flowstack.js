@@ -7373,7 +7373,7 @@ import path26 from "node:path";
 import { parseArgs } from "node:util";
 
 // package.json
-var version = "0.3.1";
+var version = "0.4.0";
 var engines = {
   node: ">=22.12"
 };
@@ -8392,7 +8392,7 @@ import { readFile as readFile12 } from "node:fs/promises";
 import path15 from "node:path";
 
 // ../deploy-action/src/detect.ts
-import { access, readdir as readdir9, readFile as readFile11, realpath as realpath3, stat as stat6 } from "node:fs/promises";
+import { access, readdir as readdir9, readFile as readFile11, realpath as realpath4, stat as stat6 } from "node:fs/promises";
 import path14 from "node:path";
 
 // src/import/action-stand-in.ts
@@ -8400,7 +8400,7 @@ var nothing = () => {
 };
 
 // ../deploy-action/src/frameworks.ts
-import { readdir, readFile as readFile2 } from "node:fs/promises";
+import { readdir, readFile as readFile2, realpath } from "node:fs/promises";
 import path4 from "node:path";
 var frameworks = [
   {
@@ -9620,7 +9620,7 @@ function adviseLine({ sources, isBuilt }, addresses, framework, folder2) {
 
 // ../deploy-action/src/own-server.ts
 import { build as build7, stop as stop10 } from "esbuild-wasm";
-import { readFile as readFile10, realpath as realpath2, stat as stat5 } from "node:fs/promises";
+import { readFile as readFile10, realpath as realpath3, stat as stat5 } from "node:fs/promises";
 import path13 from "node:path";
 
 // ../deploy-action/src/check-routes.ts
@@ -9865,6 +9865,7 @@ function readParameter({ parameters: [, parameter], body: body2 }) {
 }
 
 // ../deploy-action/src/request-log.ts
+var PROBE = "/.no/such/file/exists";
 function hideValues(env) {
   const orElse = (work, other) => {
     try {
@@ -9913,6 +9914,8 @@ const newLog = request => ({ request, lines: [], count: 0, left: 0, asked: 0 });
 // WebSockets and streams log outside of their request, and so do files while they load. The next request sends those lines.
 let outside = newLog('Outside of a request');
 let unsent = 0;
+/** When the log last took an entry. */
+let lastTaken = 0;
 // What a request could not send, because Cloudflare let it send nothing any more. The next request sends it.
 let postponed;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -10066,6 +10069,7 @@ async function post(entry, env) {
   const { status } = await env._LOG.fetch('https://log/' + kind, { method: 'POST', body: JSON.stringify({ ...entry, unsent: told }) });
   if (status !== 204) throw new Error('Not kept');
   unsent -= told;
+  lastTaken = Date.now();
 }
 
 async function send(log, env) {
@@ -10114,12 +10118,15 @@ const pauseForMore = ms => new Promise(resolve => {
 });
 /**
  * For a server that ends: sends all lines of now, and waits until the log has them, for so many ms at most. Not those that come meanwhile, because a bot that logs again and again
- * would otherwise use up all of the time.
+ * would otherwise use up all of the time. Once the log has taken none for silentMs, nobody waits for it any more.
  */
-export async function sendLastLines(ms) {
+export async function sendLastLines(ms, silentMs = ms) {
   const sent = [...leaving];
   for (const go of pauses) go();
-  await Promise.race([Promise.all(sent).then(sendOutside), wait(ms)]);
+  const from = Date.now();
+  let isSent = false;
+  const all = Promise.all(sent).then(sendOutside).then(() => { isSent = true; });
+  for (let left = Math.min(ms, silentMs); !isSent && left > 0; left = Math.min(from + ms, Math.max(from, lastTaken) + silentMs) - Date.now()) await Promise.race([all, wait(left)]);
 }
 export function logOutside(env) {
   outsideEnv = env;
@@ -10238,11 +10245,17 @@ async function finishWork(log, { signal }, answered) {
 let noteRequest;
 export const noteEachRequest = note => { noteRequest = note; };
 
+/** Whether the deploy API keeps the server on with this. See stay-on.ts, which this file cannot import: apps have a copy of it. Only an app with stay-on gets the question, so for all others it is a visitor's request. */
+let staysOn = false;
+export const expectQuestions = () => { staysOn = true; };
+export const isQuestion = ({ method, headers }, { pathname }) => staysOn && method === 'GET' && pathname === '${PROBE}' && headers.get('user-agent') === 'flowstack-stay-on/1.0';
+
 /** Runs answer(), and keeps what is logged meanwhile and afterwards. The path is logged, but no query, header or body. */
 export function withLog(request, { pathname }, env, ctx, answer) {
   noteRequest?.(request);
   const isJob = request.headers.get('user-agent') === 'flowstack-cron/1.0';
-  const log = newLog(request.method + ' ' + pathname + (isJob ? ' (scheduled job)' : ''));
+  const isKept = isQuestion(request, { pathname });
+  const log = newLog(isKept ? 'Keeping the server on' : request.method + ' ' + pathname + (isJob ? ' (scheduled job)' : ''));
   // The app gets a request without it: see withVisitor() in route-table.ts.
   keys.set(log, request.cf?.flowstackLog);
   if (!env?._LOG) return requests.run(Object.assign(log, { isOff: true }), answer);
@@ -15601,6 +15614,10 @@ module.exports = { DatabaseSync, StatementSync, constants: {}, backup() { throw 
 var callable = (type) => Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 1, type.length + 2, 1, 96, ...type, 2, 7, 1, 1, 101, 1, 102, 0, 0, 7, 5, 1, 1, 102, 0, 0]).toString("base64");
 var [FUNCTION, AUTHORIZER] = [callable([3, 127, 127, 127, 0]), callable([6, 127, 127, 127, 127, 127, 127, 1, 127])];
 
+// ../deploy-action/src/stay-on.ts
+var STAY_FOR_HEADER = "x-flowstack-stay-for";
+var SERVER_RUN_HEADER = "x-flowstack-server-run";
+
 // ../deploy-action/src/own-server-runtime.ts
 var IDLE = "Nobody has used the app for a while.";
 var NOT_STARTED2 = "It did not start. ";
@@ -15611,7 +15628,7 @@ import { httpServerHandler } from 'cloudflare:node';
 import util from 'node:util';
 import 'flowstack:random-bytes';
 import 'flowstack:ripemd160';
-import { ANSWER_SECONDS, answerKey, logOutside, noteEachRequest, sendLastLines } from 'flowstack:log';
+import { ANSWER_SECONDS, answerKey, expectQuestions, isQuestion, logOutside, noteEachRequest, sendLastLines } from 'flowstack:log';
 import { refuseCalls } from 'flowstack:globals';
 import { folder } from 'flowstack:page';
 import { requests, server } from 'flowstack:requests';
@@ -15624,6 +15641,12 @@ const RETRY_SECONDS = 5;
 const KEPT_SECONDS = 290;
 // Nobody waits for what a scheduled job leaves in memory.
 const JOB_SECONDS = 10;
+// The longest that the deploy API lets pass between two questions is 15 minutes.
+const MOST_STAY_SECONDS = 1_000;
+/** The deploy writes true here for an app with stay-on. Nobody else gets the question. */
+const STAYS_ON = false;
+if (STAYS_ON) expectQuestions();
+const CHECK_SECONDS = 5;
 // After that, work that has begun can still finish, such as saving what an exchange answers.
 const FINISH_SECONDS = 10;
 // While a new version waits: how long this one still answers everybody, for a moment in which no answer is missing, and then how long the last answers may take.
@@ -15765,7 +15788,7 @@ process.exit = code => {
   const error = start?.isDone === false && start.logged || new Error('The app called process.exit(' + (code ?? '') + ').');
   if (!globalThis.flowstackProcess.isLoading && !isOver) withoutRequest(() => {
     endServer(server.state, error);
-    report('The server ends now, and the next visitor starts it again.', error);
+    report('The server ends now, and ' + (STAYS_ON ? 'Flowstack' : 'the next visitor') + ' starts it again' + (STAYS_ON ? ', mostly within a minute.' : '.'), error);
   });
   requests.getStore()?.fail(error);
   throw error;
@@ -15816,6 +15839,11 @@ async function endServer(state, error) {
   if (unanswered.size) return endForAll();
   state.abort(${JSON.stringify(IDLE)});
 }
+/**
+ * The question with which the deploy API keeps this server on without visitors, once a minute. Gives for how many seconds, or undefined for any other request. Anybody can ask
+ * it, and get up to MOST_STAY_SECONDS. That is more than the KEPT_SECONDS of a visitor, but whoever wants the server to stay on can also visit it again and again.
+ */
+const askedToStay = request => isQuestion(request, new URL(request.url)) ? Math.min(Math.max(Number(request.headers.get(${JSON.stringify(STAY_FOR_HEADER)})) || 0, 60), MOST_STAY_SECONDS) : undefined;
 /** Notes a request, an answer that is still being sent, or a WebSocket. Gives the function that ends it. */
 function begin(state, seconds) {
   running++;
@@ -15851,7 +15879,8 @@ async function leave(close) {
   await sendLastLines(Math.min(5_000, (CALM_SECONDS + LAST_SECONDS + 4) * 1_000 - (Date.now() - from)));
   // What a bot has written meanwhile, and what the last requests logged after their answers.
   await saveAll(true);
-  await sendLastLines(Math.min(1_000, (CALM_SECONDS + LAST_SECONDS + 4) * 1_000 - (Date.now() - from)));
+  // On a busy computer, the lines of many requests need more than the second that a silent log gets.
+  await sendLastLines(Math.min(5_000, (CALM_SECONDS + LAST_SECONDS + 4) * 1_000 - (Date.now() - from)), 1_000);
   await server.state.storage.sync();
 }
 /** Its bot must not trade next to that of the new server. */
@@ -15894,7 +15923,7 @@ server.noteError = error => {
 };
 function startServer(state) {
   const { promise, resolve, reject } = Promise.withResolvers();
-  const current = { promise, isDone: false, finish: () => { current.isDone = true; globalThis.flowstackProcess.isLoading = false; resolve(); }, fail: error => {
+  const current = { promise, id: crypto.randomUUID(), isDone: false, finish: () => { current.isDone = true; globalThis.flowstackProcess.isLoading = false; resolve(); }, fail: error => {
     if (current.isDone) return;
     current.isDone = true;
     reject(error);
@@ -15903,6 +15932,9 @@ function startServer(state) {
     withoutRequest(setTimeout, () => { if (start === current) endServer(state); }, RETRY_SECONDS * 1_000);
   } };
   start = current;
+  // Only its storage tells a server that Cloudflare has replaced it, and many a bot never uses it. While a visitor's stream is open, such a bot would trade on next to the new one.
+  // Reading is enough: tried live, see the README. This is no visitor, so the server still ends some time after the last one. An error of any other kind says nothing here.
+  withoutRequest(every, () => { if (!isLost && !isOver) isCurrent(); }, CHECK_SECONDS * 1_000);
   // Its timers and connections are not a part of the request that happened to come first.
   withoutRequest(() => requests.run({ fail: current.fail }, async () => {
     setTimeout(() => current.fail(current.logged ?? new Error('It did not call listen() within ' + START_SECONDS + ' seconds.')), START_SECONDS * 1_000);
@@ -15931,7 +15963,8 @@ async function answerRequest(request, env, { state }) {
     return new Response(null, { status: 425, headers: { 'x-flowstack-closed': answerKey() ?? '' } });
   }
   const visit = { signal: request.signal, paths: pathsOf(request.url), isOver: false };
-  const leaveServer = begin(state, request.headers.get('user-agent') === 'flowstack-cron/1.0' ? JOB_SECONDS : KEPT_SECONDS);
+  const staySeconds = askedToStay(request);
+  const leaveServer = begin(state, staySeconds ?? (request.headers.get('user-agent') === 'flowstack-cron/1.0' ? JOB_SECONDS : KEPT_SECONDS));
   const end = () => { visit.isOver = true; unanswered.delete(visit); leaveServer(); };
   unanswered.add(visit);
   let isOpen = false;
@@ -15945,6 +15978,9 @@ async function answerRequest(request, env, { state }) {
         return ASSETS.fetch(new URL('/', request.url));
       }
       throw Object.assign(new Error(${JSON.stringify(NOT_STARTED2)} + (error?.message ?? error)), { stack: error?.stack });
+    }
+    if (staySeconds !== undefined) {
+      return new Response(null, { status: 204, headers: { ${JSON.stringify(SERVER_RUN_HEADER)}: start.id } });
     }
     const { promise: failed, reject: fail } = Promise.withResolvers();
     // The visitor has the start of a streamed answer, so nobody sends this request again. A stream that is quiet notices its end only with its next part.
@@ -16361,7 +16397,7 @@ import { readdir as readdir8, readFile as readFile9, stat as stat4 } from "node:
 import path12 from "node:path";
 
 // ../deploy-action/src/netlify-settings.ts
-import { readFile as readFile8, realpath, stat as stat3 } from "node:fs/promises";
+import { readFile as readFile8, realpath as realpath2, stat as stat3 } from "node:fs/promises";
 import path11 from "node:path";
 
 // ../deploy-action/src/next-cache.ts
@@ -16856,7 +16892,7 @@ async function findNetlifyBase(directory, workspace) {
   const folder2 = path11.resolve(directory, base);
   if (folder2 === directory || !isWithin(directory, folder2) || !await isFolder(folder2)) return directory;
   nothing(`The app is in ${base}, the base in netlify.toml.`);
-  return realpath(folder2);
+  return realpath2(folder2);
 }
 async function readNetlify(directory, workspace = directory) {
   let settings = await readToml(path11.join(directory, "netlify.toml"));
@@ -17278,7 +17314,7 @@ async function suggestForBuild(directory, names) {
 
 // src/import/plan.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
-import { realpath as realpath6, stat as stat8 } from "node:fs/promises";
+import { realpath as realpath7, stat as stat8 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import path23 from "node:path";
 
@@ -17730,7 +17766,7 @@ function fillIn(value, find, within = []) {
 
 // src/import/repository.ts
 import { existsSync, rmSync as rmSync2 } from "node:fs";
-import { lstat as lstat2, mkdir as mkdir4, readFile as readFile17, realpath as realpath5, writeFile as writeFile4 } from "node:fs/promises";
+import { lstat as lstat2, mkdir as mkdir4, readFile as readFile17, realpath as realpath6, writeFile as writeFile4 } from "node:fs/promises";
 import path20 from "node:path";
 
 // src/import/github-address.ts
@@ -17754,7 +17790,7 @@ var rewriteAddress = (address) => {
 var withoutSignIn = (address) => address.replace(/\/\/[^/@?#\\\s]*@/, "//");
 
 // src/import/isolated.ts
-import { copyFile, lstat, mkdir as mkdir3, readdir as readdir10, readFile as readFile16, realpath as realpath4, stat as stat7, symlink, writeFile as writeFile3 } from "node:fs/promises";
+import { copyFile, lstat, mkdir as mkdir3, readdir as readdir10, readFile as readFile16, realpath as realpath5, stat as stat7, symlink, writeFile as writeFile3 } from "node:fs/promises";
 import path19 from "node:path";
 import { stripVTControlCharacters as stripVTControlCharacters2 } from "node:util";
 
@@ -17855,7 +17891,7 @@ async function belongsTo(root, found) {
   const kind2 = await stat7(own).catch(() => void 0);
   const named2 = kind2?.isFile() && kind2.size < 1e4 ? /^gitdir: ([^\n]+?)\r?\n?$/.exec(await readFile16(own, "utf8"))?.[1] : void 0;
   const place = kind2?.isDirectory() ? own : named2 && path19.resolve(root, named2);
-  return place !== void 0 && await realpath4(place).catch(() => "") === await realpath4(found);
+  return place !== void 0 && await realpath5(place).catch(() => "") === await realpath5(found);
 }
 async function openRepository(directory) {
   let found;
@@ -17877,7 +17913,7 @@ async function openRepository(directory) {
     if (effect) throw refuse(setting, effect);
   }
   const common = path19.resolve(directory, await locate2(directory, "--git-common-dir"));
-  const root = await realpath4(await locate2(directory, "--show-toplevel"));
+  const root = await realpath5(await locate2(directory, "--show-toplevel"));
   if (!await belongsTo(root, found)) throw new Error(`The git configuration of this repository says that its files are in ${cleanName(root)}, which is not where its .git is. Nothing was changed. See where that is set with: git config --show-origin --get-all core.worktree`);
   await checkLinks(found, common);
   if (common !== found && await stat7(path19.join(found, "reftable")).catch(() => void 0)) throw new Error('This is a second checkout of a repository that keeps its branches in the format "reftable", which the import cannot read here. Run it in the first checkout.');
@@ -17979,9 +18015,9 @@ var lines = (text3) => text3.split("\n").filter(Boolean);
 var isWithin2 = (parent, child) => child === parent || child.startsWith(parent.endsWith(path20.sep) ? parent : parent + path20.sep);
 async function readInside(root, file) {
   const absolute = path20.join(root, file);
-  const real = await realpath5(absolute).catch(() => void 0);
+  const real = await realpath6(absolute).catch(() => void 0);
   if (!real) return { isOutside: false };
-  if (!isWithin2(await realpath5(root), real)) return { isOutside: true };
+  if (!isWithin2(await realpath6(root), real)) return { isOutside: true };
   return { text: (await lstat2(real)).isFile() ? await readFile17(real, "utf8") : void 0, isOutside: false };
 }
 var READ = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|json|toml|html|ya?ml)$/;
@@ -18123,8 +18159,8 @@ async function push(root, commit2, branch) {
 async function writeInside(root, file, text3) {
   const target2 = path20.join(root, file);
   for (let folder2 = path20.dirname(target2); folder2 !== root; folder2 = path20.dirname(folder2)) {
-    const real = await realpath5(folder2).catch(() => void 0);
-    if (real && !isWithin2(await realpath5(root), real)) throw new Error(`${path20.relative(root, folder2)} is a link to a folder outside of the repository, so nothing was written there.`);
+    const real = await realpath6(folder2).catch(() => void 0);
+    if (real && !isWithin2(await realpath6(root), real)) throw new Error(`${path20.relative(root, folder2)} is a link to a folder outside of the repository, so nothing was written there.`);
   }
   if ((await lstat2(target2).catch(() => void 0))?.isSymbolicLink()) throw new Error(`${file} is a link, so it was not changed. Replace it by a file.`);
   await mkdir4(path20.dirname(target2), { recursive: true });
@@ -18460,7 +18496,7 @@ async function findFolder(copy, root, options, workflow) {
   if (workflow?.folder !== void 0) return inside(workflow.folder);
   if (options.folder !== void 0) return inside(options.folder);
   if (workflow?.hasOwnBuild) return "";
-  const here = path23.relative(root, await realpath6(options.directory)).split(path23.sep).join("/");
+  const here = path23.relative(root, await realpath7(options.directory)).split(path23.sep).join("/");
   if (here && await stat8(path23.join(copy, here, "package.json")).catch(() => void 0)) return here;
   const only = await findOnlyApp(copy);
   if (only) return pick(only);
@@ -18561,7 +18597,7 @@ async function inspect(options, earlier) {
   const { directory } = options;
   if (!(await stat8(directory).catch(() => void 0))?.isDirectory()) throw new Error(`${directory} is not a folder. Run the import in the app's folder.`);
   await run("git", ["--version"], directory);
-  const here = await realpath6(directory);
+  const here = await realpath7(directory);
   const opened2 = await reopen(here);
   const isGit = opened2 !== void 0;
   const login = await run("gh", ["api", "user", "--jq", ".login"], directory);
@@ -18569,7 +18605,7 @@ async function inspect(options, earlier) {
   const hasCommit = isGit && await gitWorks(root, ["rev-parse", "--verify", "-q", "HEAD"]);
   if (!isWithin2(root, here)) throw new Error(`The git configuration of this repository says that its files are in ${cleanName(root)}, which is not where you are. Nothing was changed. See where that is set with: git config --show-origin --get-all core.worktree`);
   if (!hasCommit) {
-    if (!isGit && [await realpath6(homedir3()).catch(() => ""), path23.parse(root).root].includes(root)) throw new Error(`${root} is not the folder of an app. Go to the app's folder, then run the import again.`);
+    if (!isGit && [await realpath7(homedir3()).catch(() => ""), path23.parse(root).root].includes(root)) throw new Error(`${root} is not the folder of an app. Go to the app's folder, then run the import again.`);
     const app2 = path23.resolve(root, options.folder ?? path23.relative(root, here));
     if (app2 !== root) throw new Error(`${isGit ? `The app is in ${cleanName(app2)}, but its git repository starts further up, in ${cleanName(root)}, and has no commit yet. The import would put all of that folder on GitHub, ${(await listForCommit(root)).files.length} files` : `The app is in ${cleanName(app2)}, but the import would put all of ${cleanName(root)} on GitHub`}. So nothing was changed.
 If only the app should be there, give it a repository of its own: run "git init" in ${cleanName(app2)}, then run the import there.

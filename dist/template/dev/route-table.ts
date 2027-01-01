@@ -186,7 +186,7 @@ export function workerSource(routes: Route[], importPrefix: string, isLocal = fa
   // Set as a path, because "//evil.test" from a visitor's address would otherwise become the host.
   const toServer = rules ? `    if (target) url.pathname = target;
     return askServer(target ? new Request(url, request) : request, env, ctx, url.hostname);` : '    return askServer(request, env, ctx, url.hostname);';
-  const log = isLocal ? 'const locate = text => text;\nconst whileLoading = load => load;\n' : `import { withLog, firstError, lastError, locate, whileLoading } from 'flowstack:log';\n`;
+  const log = isLocal ? 'const locate = text => text;\nconst whileLoading = load => load;\n' : `import { withLog, firstError, isQuestion, lastError, locate, whileLoading } from 'flowstack:log';\n`;
   const respond = `forBrowser(${rules ? 'withHeaders(url, await answer(withVisitor(request, url), env, ctx))' : 'await answer(withVisitor(request, url), env, ctx)'})`;
   return `${log}${server ? `import server from ${JSON.stringify(server)};\n${SERVER_ERRORS}` : ''}${imports}
 ${adapters}const routes = [${table}];
@@ -222,7 +222,7 @@ ${isLocal ? '' : `  if (request.method === 'HEAD' && url.pathname === ${JSON.str
 } };
 async function answer(request, env, ctx${rules ? ', target' : ''}) {
     const url = new URL(request.url);
-    const pathname = onePath(${rules ? 'target ?? url.pathname' : 'url.pathname'});
+${server && !isLocal ? `    if (${rules ? '!target && ' : ''}isQuestion(request, url)) return askServer(request, env, ctx, url.hostname);\n` : ''}    const pathname = onePath(${rules ? 'target ?? url.pathname' : 'url.pathname'});
     for (const route of routes) {
       const match = route.pattern.exec(pathname);
       if (!match${routes.some(({ only }) => only) ? ' || route.only && !route.only.includes(request.method)' : ''}) continue;

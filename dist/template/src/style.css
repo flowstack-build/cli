@@ -109,7 +109,13 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-
 .trade h3 { margin-top: 12px; font-size: 13px; font-weight: 600; }
 .trade p { color: var(--muted); }
 .trade p.trade-message { color: var(--warn); }
+/* Room for its longest text, so that none moves Buy and Sell. */
 .trade .account-status { min-height: 2.9em; }
+.trade .account-status[data-is-ending="true"] { min-height: 4.4em; }
+@media (max-width: 380px) {
+  .trade .account-status { min-height: 4.4em; }
+  .trade .account-status[data-is-ending="true"] { min-height: 5.8em; }
+}
 .trade a { color: var(--text); }
 .trade form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-items: end; gap: 12px; }
 .trade form p { grid-column: 1 / -1; }
@@ -127,7 +133,9 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-
 .trade .sides { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 24px; }
 .trade #buy { background: var(--up); color: var(--bg); font-weight: 600; }
 .trade #sell { background: var(--down); color: var(--bg); font-weight: 600; }
-.trade :is(#connect-saved, #disconnect) { justify-self: start; }
+.trade :is(#connect-saved, #disconnect, .steps button, .steps a) { justify-self: start; }
+.trade summary { padding: 12px 0; color: var(--muted); cursor: pointer; }
+.trade form .steps { grid-column: 1 / -1; }
 [data-account="connected"] .account-status { color: var(--up); }
 [data-account="connected"] [data-is-doubtful="true"], :is([data-account="reconnecting"], [data-account="waking"]) .account-status { color: var(--warn); }
 /* Add what shows orders, positions or `earned` of a strategy. Not its message and buttons. */

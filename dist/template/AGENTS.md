@@ -45,7 +45,9 @@ If `git remote` prints `origin`, the app has its repository already. Then put ne
 | `src/trading.ts` | The page's one `account` and one `desk`. Use them for every order. |
 | `src/account.ts` | `TradingAccount`: connects the trader's account and reports its status |
 | `src/orders.ts` | `OrderDesk`: checks, places, closes and cancels orders, and tracks each answer |
-| `src/api-wallet.ts` | Checks, saves and removes the trader's private key |
+| `src/api-wallet.ts` | Checks, saves and removes the trader's API wallet with its private key |
+| `src/connect-wallet.ts` | The steps from "Connect wallet" to an approved API wallet |
+| `src/main-wallet.ts` | Asks the trader's main wallet for its two signatures. [Never change it](#trading). |
 | `src/strategy.ts` | `Strategy`: runs [orders without a click](#orders-without-a-click), and remembers what they own |
 | `src/earnings.ts` | What a strategy earned, by its fills |
 | `src/pause.ts` | `pause(ms)`: use it instead of a timer in what must go on in a hidden tab |
@@ -101,8 +103,9 @@ Hyperliquid's reference: https://hyperliquid.gitbook.io/hyperliquid-docs/for-dev
 
 ## Trading
 
-The trader connects a Hyperliquid API wallet. Its private key stays in the page and
-signs every order there. Tealstreet's server keeps orders, positions and balance live.
+The trader connects a wallet and signs twice: for the fee, and for an API wallet that the page has just made. That is a second key,
+which can trade for the account but not withdraw. It stays in the page and signs every order there. Tealstreet's server keeps orders,
+positions and balance live.
 
 Build on the code below, and never write your own signing or order requests.
 
@@ -193,12 +196,21 @@ These rules are for every change. Code that orders without a click has [more of 
   Show errors through `safeMessage()`. Keep the text on screen that says where the key is, and the button that removes it.
 - Any script in the page can read that key. Put text from outside, such as a trader's name, on the page only with
   `textContent`, never with `innerHTML`. Add no scripts of others, such as analytics or ads.
-- Only ever ask for an API wallet, which cannot withdraw. Never a main wallet's key or a seed phrase.
+- **Never change `src/main-wallet.ts`, and never ask the trader's main wallet for anything else.** It can send all their money away, and
+  a request for that looks much the same in the wallet as the two approvals. So no login by signature, no transfer, no payment,
+  no other library for wallets. If the owner wants one of these, say why this app must not have it.
+- Keep the account's address in the questions and after "Connected as", because the wallet can show another one by then.
+- Keep the sentence before each of the two signatures: what it allows, that this app's own code can read the key, and that the page
+  signs for Tealstreet's server without asking again. Ask for no main wallet's key and no seed phrase.
+- The key works for 30 days and then ends at Hyperliquid too. Hyperliquid limits how many API wallets an account can have, so all devices
+  of a trader share this app's one, and a new connection ends the last. `apiWalletName()` gives it a name that no other app has: two apps
+  with one name would end each other's keys. Never replace one without a click that names it.
 - Tealstreet runs the service that passes the orders to Hyperliquid and keeps positions and balance up to date. For this it charges
-  0.01% of what fills, opening and closing, on top of Hyperliquid's own fee. Keep that text, the approval link and what happens if the
-  trader declines by the ticket. Until the trader's main wallet has approved it once, Hyperliquid refuses orders that open or grow a
-  position with "Builder fee has not been approved.". Closing works.
-- The app trades perpetuals only. `balance` also counts spot coins if the trader's Hyperliquid account is in unified mode.
+  0.01% of what fills, opening and closing, on top of Hyperliquid's own fee. Keep that text and its link by the ticket, and what happens
+  if the trader declines by each signature. Until the main wallet has approved the fee once, Hyperliquid refuses orders that open or grow
+  a position with "Builder fee has not been approved.", and the ticket offers "Approve the fee". Closing works.
+- The app trades perpetuals only. `balance` also counts spot coins if the trader's Hyperliquid account is in unified mode. In other
+  accounts, the page says what is on spot and how the trader moves it at Hyperliquid. This app cannot move it.
 - Orders are real. There is no test mode, and trading does not work on localhost: push a branch and use its preview.
 
 ### Orders without a click

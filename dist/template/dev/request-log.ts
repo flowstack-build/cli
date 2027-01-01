@@ -68,6 +68,8 @@ const newLog = request => ({ request, lines: [], count: 0, left: 0, asked: 0 });
 // WebSockets and streams log outside of their request, and so do files while they load. The next request sends those lines.
 let outside = newLog('Outside of a request');
 let unsent = 0;
+/** When the log last took an entry. */
+let lastTaken = 0;
 // What a request could not send, because Cloudflare let it send nothing any more. The next request sends it.
 let postponed;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -221,6 +223,7 @@ async function post(entry, env) {
   const { status } = await env._LOG.fetch('https://log/' + kind, { method: 'POST', body: JSON.stringify({ ...entry, unsent: told }) });
   if (status !== 204) throw new Error('Not kept');
   unsent -= told;
+  lastTaken = Date.now();
 }
 
 async function send(log, env) {
@@ -269,12 +272,15 @@ const pauseForMore = ms => new Promise(resolve => {
 });
 /**
  * For a server that ends: sends all lines of now, and waits until the log has them, for so many ms at most. Not those that come meanwhile, because a bot that logs again and again
- * would otherwise use up all of the time.
+ * would otherwise use up all of the time. Once the log has taken none for silentMs, nobody waits for it any more.
  */
-export async function sendLastLines(ms) {
+export async function sendLastLines(ms, silentMs = ms) {
   const sent = [...leaving];
   for (const go of pauses) go();
-  await Promise.race([Promise.all(sent).then(sendOutside), wait(ms)]);
+  const from = Date.now();
+  let isSent = false;
+  const all = Promise.all(sent).then(sendOutside).then(() => { isSent = true; });
+  for (let left = Math.min(ms, silentMs); !isSent && left > 0; left = Math.min(from + ms, Math.max(from, lastTaken) + silentMs) - Date.now()) await Promise.race([all, wait(left)]);
 }
 export function logOutside(env) {
   outsideEnv = env;
@@ -393,11 +399,17 @@ async function finishWork(log, { signal }, answered) {
 let noteRequest;
 export const noteEachRequest = note => { noteRequest = note; };
 
+/** Whether the deploy API keeps the server on with this. See stay-on.ts, which this file cannot import: apps have a copy of it. Only an app with stay-on gets the question, so for all others it is a visitor's request. */
+let staysOn = false;
+export const expectQuestions = () => { staysOn = true; };
+export const isQuestion = ({ method, headers }, { pathname }) => staysOn && method === 'GET' && pathname === '${PROBE}' && headers.get('user-agent') === 'flowstack-stay-on/1.0';
+
 /** Runs answer(), and keeps what is logged meanwhile and afterwards. The path is logged, but no query, header or body. */
 export function withLog(request, { pathname }, env, ctx, answer) {
   noteRequest?.(request);
   const isJob = request.headers.get('user-agent') === 'flowstack-cron/1.0';
-  const log = newLog(request.method + ' ' + pathname + (isJob ? ' (scheduled job)' : ''));
+  const isKept = isQuestion(request, { pathname });
+  const log = newLog(isKept ? 'Keeping the server on' : request.method + ' ' + pathname + (isJob ? ' (scheduled job)' : ''));
   // The app gets a request without it: see withVisitor() in route-table.ts.
   keys.set(log, request.cf?.flowstackLog);
   if (!env?._LOG) return requests.run(Object.assign(log, { isOff: true }), answer);

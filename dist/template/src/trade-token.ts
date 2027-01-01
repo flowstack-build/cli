@@ -3,6 +3,8 @@
 const API_URL = 'https://api.flowstack.build/v1/trade-tokens';
 const STORAGE_KEY = 'flowstack-trade-token';
 const RENEW_BEFORE = 3_600_000;
+/** A browser reports a refusal by a firewall like a broken connection. So these words must fit both. */
+const NO_TOKEN = 'This app could not get a trading pass from Flowstack. If the prices above are moving, your connection is fine and the problem is on our side. Nothing was sent, and your money is not affected. Please try again in a few minutes.';
 
 /** `expires_at` is in seconds. */
 interface TradeToken { token: string; expires_at: number; isRefused?: boolean }
@@ -37,11 +39,11 @@ async function requestToken(previous?: string): Promise<TradeToken> {
     method: 'POST',
     headers: previous ? { authorization: `Bearer ${previous}` } : {},
     signal: AbortSignal.timeout(10_000),
-  }).catch(() => { throw new Error('Could not reach Flowstack to start trading. Check your connection and retry.'); });
+  }).catch(() => { throw new Error(NO_TOKEN); });
   // Too old to renew, which happens after 30 days away. Start over as a new user.
   if (response.status === 401 && previous) return requestToken();
   const body = await response.json().catch(() => undefined);
-  if (!response.ok || !body?.token) throw new Error(body?.message ?? `Flowstack did not give this app a trade token (HTTP ${response.status}).`);
+  if (!response.ok || !body?.token) throw new Error(body?.message ?? `${NO_TOKEN} (HTTP ${response.status})`);
   return { token: body.token, expires_at: body.expires_at };
 }
 

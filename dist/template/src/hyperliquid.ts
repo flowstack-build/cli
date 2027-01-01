@@ -118,6 +118,16 @@ export async function fetchHoldings(address: string): Promise<Holdings> {
   };
 }
 
+/** The USDC in an account's spot balance that does not count for perpetuals, and so cannot be used here. In a unified account there is none. */
+export async function fetchSpotOnly(address: string): Promise<number> {
+  const [mode, { balances }] = await Promise.all([
+    info<string>({ type: 'userAbstraction', user: address }),
+    info<{ balances: { coin: string; total: string; hold: string }[] }>({ type: 'spotClearinghouseState', user: address }),
+  ]);
+  const usdc = balances.find(({ coin }) => coin === 'USDC');
+  return ['default', 'disabled'].includes(mode) && usdc ? Number(usdc.total) - Number(usdc.hold) : 0;
+}
+
 /** With `cross`, a loss can take the whole balance, and with `isolated` only what the position holds of it. */
 export interface Leverage { value: number; type: 'cross' | 'isolated' }
 

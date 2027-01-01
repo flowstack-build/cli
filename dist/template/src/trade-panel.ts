@@ -1,18 +1,19 @@
 // The trading part of the page: connect an API wallet, place an order, and manage positions and open orders.
 import { tradingUnavailable } from './account';
-import { readApiWallet, removeApiWallet, safeMessage, saveApiWallet, savedApiWallet, type ApiWallet } from './api-wallet';
-import { formatPrice, readNumber } from './format';
-import { fetchLeverage, type Leverage, type Market } from './hyperliquid';
+import { ENDED, hasEnded, readApiWallet, removeApiWallet, safeMessage, saveApiWallet, savedApiWallet, type ApiWallet } from './api-wallet';
+import { ConnectWallet } from './connect-wallet';
+import { formatPrice, readNumber, shortAddress } from './format';
+import { fetchLeverage, fetchSpotOnly, type Leverage, type Market } from './hyperliquid';
 import { within } from './pause';
 import { notice, RowList, type Row } from './row-list';
-import type { NewOrder } from './signing-client';
+import { isFeeApproved, type NewOrder } from './signing-client';
 import { orderOnce } from './steady-clicks';
 import { account, desk, onTradingChange } from './trading';
 import { onOrderAnswered } from './unanswered-orders';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-/** Tealstreet's page where a trader's main wallet approves the fee that every new order carries. */
-const APPROVE_FEE = 'https://v3.tealstreet.io/trade/approve-builder-fee';
+const endFormat = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric' });
+const SOON = 3 * 86_400_000;
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const ASLEEP = 'This device was asleep. You can trade once prices and positions are up to date again.';
 /** Tells this app's other open tabs to disconnect. */
@@ -39,6 +40,7 @@ export class TradePanel {
   private problem = '';
   private isQueued = false;
   private isWaking = false;
+  private otherTabs?: BroadcastChannel;
   /** When the ticket last sent an order. */
   private sentAt = -Infinity;
   /** The one of the selected coin. Undefined until Hyperliquid has said it. */
@@ -47,7 +49,20 @@ export class TradePanel {
   private leverageOf = '';
   /** The last question about it, for an order that comes before the answer. An older one does not count. */
   private leverageReading: Promise<Leverage | undefined> = Promise.resolve(undefined);
+  /** Whether the trader still has to approve the fee, as far as this page knows, and what it was read for. */
+  private isFeeMissing = false;
+  private feeOf = '';
+  /** Dollars that the trader has at Hyperliquid, but not where this app can trade with them. */
+  private spotOnly = 0;
   private isAvailable = !tradingUnavailable();
+  /** The account that the trader's wallet shows, as far as it said. This page goes on with the one that is connected. */
+  private walletShows?: string;
+  private connectWallet = new ConnectWallet($('connect-wallet'), (_, wallet, isKept) => wallet && this.connectNew(wallet, isKept), shown => this.showWallet(shown));
+  private approveFee = new ConnectWallet($('approve-fee-steps'), approved => {
+    if (approved === account.address) this.isFeeMissing = false;
+    $('approve-fee-steps').hidden = true;
+    this.queueRender();
+  }, shown => this.showWallet(shown), () => account.address);
   private requests = new RowList($('requests'));
   private positions = new RowList($('positions'));
   private orders = new RowList($('orders'));
@@ -80,27 +95,36 @@ export class TradePanel {
       }
     };
     $('connect-saved').onclick = () => this.connectAgain();
-    const otherTabs = new BroadcastChannel(OTHER_TABS);
-    otherTabs.onmessage = () => this.disconnect(account.status === 'disconnected' ? undefined : 'Disconnected in another tab.');
+    this.otherTabs = new BroadcastChannel(OTHER_TABS);
+    this.otherTabs.onmessage = () => this.disconnect(account.status === 'disconnected' ? undefined : 'Disconnected in another tab.');
     $('disconnect').onclick = () => {
       removeApiWallet();
-      otherTabs.postMessage('');
+      this.otherTabs?.postMessage('');
       this.disconnect();
     };
     // Only a click on Buy or Sell places an order. Pressing Enter in a field must not.
     $('ticket').onsubmit = event => event.preventDefault();
     $('buy').onclick = () => this.place('buy');
     $('sell').onclick = () => this.place('sell');
+    $('approve-fee').onclick = () => {
+      $('approve-fee-steps').hidden = false;
+      this.approveFee.start();
+    };
     const lower = $<HTMLButtonElement>('set-1x');
     lower.onclick = () => orderOnce(lower, () => this.lowerLeverage());
     // The trader may have changed it at Hyperliquid meanwhile.
-    document.addEventListener('visibilitychange', () => this.readLeverageAgain());
+    document.addEventListener('visibilitychange', () => {
+      // Only if something was missing: each question counts toward Hyperliquid's limit.
+      if (this.isFeeMissing || this.spotOnly) this.feeOf = '';
+      this.readLeverageAgain();
+    });
     $('ticket').oninput = () => this.queueRender();
     // Leaving now would lose sight of an order that has no answer yet.
     addEventListener('beforeunload', event => { if (desk.hasOpenQuestions) event.preventDefault(); });
 
     onOrderAnswered(() => desk.dropAnswered());
 
+    this.connectWallet.start();
     this.connectAgain();
     this.queueRender();
   }
@@ -121,30 +145,65 @@ export class TradePanel {
     this.queueRender();
   }
 
+  private showWallet(address: string) {
+    this.walletShows = address;
+    this.queueRender();
+  }
+
   private input(form: string, name: string) {
     return $<HTMLFormElement>(form).elements.namedItem(name) as HTMLInputElement;
   }
 
   private connectAgain() {
     const wallet = this.wallet ?? savedApiWallet();
-    if (wallet) void this.connect(wallet, false);
+    if (wallet && hasEnded(wallet)) this.forget(ENDED);
+    else if (wallet) void this.connect(wallet, false);
+  }
+
+  /** Takes a key away that does not work any more. */
+  private forget(problem: string) {
+    removeApiWallet();
+    this.disconnect(problem);
+  }
+
+  /** An API wallet that this page has just made. It is kept first, because nobody else has its key. */
+  private async connectNew(wallet: ApiWallet, isKept: boolean) {
+    this.wallet = wallet;
+    removeApiWallet();
+    let problem = '';
+    try {
+      if (isKept) saveApiWallet(wallet);
+    } catch {
+      problem = 'This browser blocks saving, so the connection lasts only until you close or reload this page.';
+    }
+    // The one that they use has just been replaced.
+    this.otherTabs?.postMessage('');
+    await this.connect(wallet, false);
+    this.connectWallet.start();
+    if (problem && !this.problem) this.problem = problem;
+    this.queueRender();
   }
 
   private disconnect(problem?: string) {
     $<HTMLFormElement>('connect').reset();
     this.wallet = undefined;
     this.problem = '';
+    this.connectWallet.start();
     account.disconnect(problem);
   }
 
   private async connect(wallet: ApiWallet, remember: boolean) {
     this.problem = '';
-    $<HTMLAnchorElement>('approve-fee').href = `${APPROVE_FEE}?wallet=${wallet.account}`;
     const isConnected = await account.connect(wallet);
     // After a connection problem it stays for another try, with "Remove key" below. Then nobody could check yet whose key it is.
     if (isConnected || account.isKeyRefused) this.input('connect', 'private-key').value = '';
-    if (!isConnected) return;
+    if (!isConnected) {
+      if (account.isKeyRefused && wallet.validUntil) removeApiWallet();
+      if (account.isKeyRefused) this.wallet = undefined;
+      return;
+    }
     this.wallet = wallet;
+    this.connectWallet.hearWallets();
     try {
       if (remember) saveApiWallet(wallet);
     } catch (error) {
@@ -248,17 +307,30 @@ export class TradePanel {
     document.body.dataset.account = status;
     $('account-status').textContent = {
       disconnected: 'Not connected', connecting: 'Connecting', reconnecting: 'Lost connection. Reconnecting', waking: 'This device was asleep. Reconnecting',
-      connected: doubts.length ? `Connected, but ${doubts.join(', and ')}` : 'Connected',
+      connected: `Connected as ${shortAddress(account.address ?? '')}${doubts.length ? `, but ${doubts.join(', and ')}` : ''}`,
     }[status];
     $('account-status').dataset.isDoubtful = String(doubts.length > 0);
     $('trade-message').hidden = !this.problem;
     $('trade-message').textContent = this.problem;
     $('use-hyperliquid').hidden = !this.problem || isConnected;
-    $('connect').hidden = status !== 'disconnected';
+    const left = (isConnected && account.validUntil || Infinity) - Date.now();
+    $('account-status').dataset.isEnding = String(left < SOON);
+    if (isConnected && account.validUntil && !doubts.length) {
+      $('account-status').textContent += `. Your approval ends on ${endFormat.format(account.validUntil)}${left < SOON ? '. After that nobody can order or close here: disconnect and connect again before' : ''}`;
+    }
+    const isOther = !!exchange && !!this.walletShows && this.walletShows !== account.address;
+    $('other-account').hidden = !isOther;
+    if (isOther) $('other-account').textContent = `Your wallet now shows ${shortAddress(this.walletShows!)}, but this page still trades for ${shortAddress(account.address!)}. To trade for the other one, press "Disconnect and remove" and connect again.`;
+    // Hyperliquid refuses the key from then on.
+    if (status === 'disconnected' && this.wallet && hasEnded(this.wallet)) {
+      this.wallet = undefined;
+      removeApiWallet();
+    }
+    $('ways').hidden = status !== 'disconnected';
     const hasKey = status === 'disconnected' && !!(this.wallet ?? savedApiWallet());
     $('connect-saved').hidden = !hasKey;
     $('disconnect').hidden = status === 'disconnected' && !hasKey && !this.input('connect', 'private-key').value;
-    const label = status === 'disconnected' ? 'Remove key' : 'Disconnect and remove key';
+    const label = status === 'disconnected' ? 'Remove key' : 'Disconnect and remove';
     // Safari loses a click when the text of its button is written between press and release.
     if ($('disconnect').textContent !== label) $('disconnect').textContent = label;
     $('ticket').hidden = $('holdings').hidden = !exchange;
@@ -276,6 +348,12 @@ export class TradePanel {
     if (!exchange) {
       // The next account can have another one.
       [this.leverageOf, this.leverage, this.leverageReading] = ['', undefined, Promise.resolve(undefined)];
+      [this.feeOf, this.isFeeMissing, this.spotOnly] = ['', false, 0];
+      // Its steps were for the account that is gone.
+      if (!$('approve-fee-steps').hidden) {
+        $('approve-fee-steps').hidden = true;
+        this.approveFee.start();
+      }
       $('leverage').textContent = '';
       return;
     }
@@ -293,7 +371,23 @@ export class TradePanel {
       this.leverageOf = leverageOf;
       this.readLeverage(account.address!, this.market);
     }
-    for (const button of $('ticket').querySelectorAll('button')) button.disabled = !isConnected || !!blocked || desk.isBusy('ticket');
+    const feeOf = `${account.address} ${last?.state === 'rejected' ? last.id : ''}`;
+    if (isConnected && feeOf !== this.feeOf) {
+      this.feeOf = feeOf;
+      void fetchSpotOnly(account.address!).then(dollars => {
+        if (feeOf !== this.feeOf) return;
+        this.spotOnly = dollars;
+        this.queueRender();
+      }, () => {});
+      // Without an answer the ticket stays as it is: Hyperliquid itself says so at the first order.
+      void isFeeApproved(account.address!).then(isApproved => {
+        if (feeOf !== this.feeOf) return;
+        this.isFeeMissing = !isApproved;
+        this.queueRender();
+      }, () => {});
+    }
+    $('fee-missing').hidden = !this.isFeeMissing;
+    for (const button of [$<HTMLButtonElement>('buy'), $<HTMLButtonElement>('sell'), $<HTMLButtonElement>('set-1x')]) button.disabled = !isConnected || !!blocked || desk.isBusy('ticket');
     $<HTMLButtonElement>('set-1x').disabled ||= !this.leverage || this.leverage.value <= 1;
     const value = size * (type === 'limit' ? price : this.market?.price ?? NaN);
     $('ticket-note').textContent = desk.isBusy('ticket') ? 'The last order has no clear answer yet. See below.'
@@ -306,6 +400,9 @@ export class TradePanel {
       return;
     }
     $('balance').textContent = store.loaded.balance ? `Balance ${usd(store.balance.total)}, ${usd(store.balance.free)} free` : 'Loading balance';
+    const isOnSpot = store.loaded.balance && this.spotOnly >= 1 && this.spotOnly > store.balance.total;
+    $('spot-only').hidden = !isOnSpot;
+    if (isOnSpot) $('spot-amount').textContent = usd(this.spotOnly);
 
     const positions = store.positions.filter(({ contracts }) => contracts > 0);
     this.showEmpty('positions-message', store.loaded.positions, positions.length, 'positions');

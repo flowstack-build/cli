@@ -1,5 +1,6 @@
 // Tealstreet's client signs orders in this page and runs the account on Tealstreet's server.
 // Never replace it with your own signing or order code.
+import type { ApprovalRequest } from './main-wallet';
 
 /** Loads the client, only when someone connects an account: it is over 1 MB. */
 export async function loadSigningClient(): Promise<CreateSigningClient> {
@@ -8,6 +9,25 @@ export async function loadSigningClient(): Promise<CreateSigningClient> {
     import('@tealstreet/cosigned-client/hyperliquid'),
   ]);
   return options => createCosignedClient({ ...options, venues: [hyperliquid] });
+}
+
+/** What the client makes for the trader's main wallet to sign: only what is not approved yet. `submit` sends it, and waits until it counts. */
+export interface PreparedApprovals {
+  readonly requests: readonly ApprovalRequest[];
+  submit(signatures: { fee?: string; apiWallet?: string }): Promise<{ options?: { secret: string }; validUntil?: number }>;
+}
+/** `code` is one of those in the client's README, such as `noDeposit`. */
+export interface ApprovalError extends Error { code?: string; apiWallets?: NamedApiWallet[] }
+export interface NamedApiWallet { name: string; address: string }
+
+/** Loads the function that makes a new API wallet and the messages for it. */
+export async function loadApprovals(): Promise<(options: { account: string; chainId: number; apiWallet?: { name: string; validUntil: number; replaces?: NamedApiWallet } }) => Promise<PreparedApprovals>> {
+  return (await import('@tealstreet/cosigned-client/hyperliquid')).prepareHyperliquidApprovals;
+}
+
+/** Whether an account has approved the fee that every order of this app carries. */
+export async function isFeeApproved(account: string): Promise<boolean> {
+  return (await (await import('@tealstreet/cosigned-client/hyperliquid')).readHyperliquidApprovals(account)).feeApproved;
 }
 
 /** The trading server, where the client's `url` points. */

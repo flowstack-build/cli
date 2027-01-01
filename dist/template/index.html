@@ -58,28 +58,28 @@
           <p id="trade-unavailable" hidden></p>
           <p id="account-status" class="account-status" role="status"></p>
 
-          <form id="connect" autocomplete="off" hidden>
-            <p>
-              You need a <a href="https://app.hyperliquid.xyz" target="_blank" rel="noopener">Hyperliquid</a> account with money in it, and
-              an API wallet: a second key that can trade for your account but not withdraw. To make one, open
-              <a href="https://app.hyperliquid.xyz/API" target="_blank" rel="noopener">app.hyperliquid.xyz/API</a>, type a name, generate the
-              wallet, authorize it with your main wallet, and copy the private key, which is shown only once.
-            </p>
-            <p>
-              Your main wallet also has to approve a trading fee of 0.01% once, at tealstreet.io:
-              <a href="https://flowstack.build/docs/trading-account#what-the-fee-is-for" target="_blank" rel="noopener">what it is for</a>.
-              The link to approve it is below the order buttons after you connect. On a phone, make the API wallet and approve the fee in your
-              wallet app's browser, or do both on a computer.
-            </p>
-            <label>Your account address <input name="account" placeholder="0x" required spellcheck="false"></label>
-            <label>API wallet private key <input name="private-key" type="password" placeholder="0x" required autocomplete="off"></label>
-            <label class="check"><input name="remember" type="checkbox"> Remember in this browser</label>
-            <p>
-              Never enter your main wallet's private key. The API wallet's key stays in this page, where the app uses it to sign
-              orders. It is never sent to a server. If you tick "Remember", this browser stores it unencrypted until you remove it here.
-            </p>
-            <button type="submit">Connect</button>
-          </form>
+          <div id="ways" hidden>
+            <p>You need a <a href="https://app.hyperliquid.xyz" target="_blank" rel="noopener">Hyperliquid</a> account with money in it.</p>
+            <div id="connect-wallet" class="steps" aria-live="polite"></div>
+            <details>
+              <summary>Without a wallet in this browser: with the key of an API wallet</summary>
+              <form id="connect" autocomplete="off">
+                <p>
+                  An API wallet is a second key that can trade for your account but not withdraw. To make one, open
+                  <a href="https://app.hyperliquid.xyz/API" target="_blank" rel="noopener">app.hyperliquid.xyz/API</a>, type a name, generate the
+                  wallet, authorize it with your main wallet, and copy the private key, which is shown only once.
+                </p>
+                <label>Your account address <input name="account" placeholder="0x" required spellcheck="false"></label>
+                <label>API wallet private key <input name="private-key" type="password" placeholder="0x" required autocomplete="off"></label>
+                <label class="check"><input name="remember" type="checkbox"> Remember in this browser</label>
+                <p>
+                  Never enter your main wallet's private key. The API wallet's key stays in this page, where the app uses it to sign
+                  orders. It is never sent to a server. If you tick "Remember", this browser stores it unencrypted until you remove it here.
+                </p>
+                <button type="submit">Connect</button>
+              </form>
+            </details>
+          </div>
           <button id="connect-saved" type="button" hidden>Connect again</button>
           <button id="disconnect" type="button" hidden>Disconnect and remove key</button>
 
@@ -100,18 +100,18 @@
               Tealstreet runs the service that passes your orders to Hyperliquid and keeps your positions and balance up to date. For
               this it charges 0.01% of what fills: 10 cents for every $1,000, when you open and when you close, on top of Hyperliquid's
               own fee. Hyperliquid refuses more than you approve.
-            </p>
-            <p>
-              Before your first order, your main wallet has to
-              <a id="approve-fee" target="_blank" rel="noopener">approve this fee at tealstreet.io</a> once. On a phone, open the link in
-              your wallet app's browser, or do it on a computer. If you decline, this fee is not charged and nothing happens to your money.
-              You cannot open positions in this app, but you can close them.
               <a href="https://flowstack.build/docs/trading-account#what-the-fee-is-for" target="_blank" rel="noopener">More about the fee</a>
             </p>
+            <div id="fee-missing" class="steps" hidden>
+              <p>You have not approved this fee yet. Until then, Hyperliquid refuses orders from this app that open or grow a position. Closing works.</p>
+              <button id="approve-fee" type="button">Approve the fee</button>
+              <div id="approve-fee-steps" class="steps" aria-live="polite" hidden></div>
+            </div>
           </form>
 
           <!-- Below the ticket, so that nothing that comes or goes moves Buy and Sell. -->
           <p id="trade-message" class="trade-message" role="alert" hidden></p>
+          <p id="other-account" class="trade-message" role="status" hidden></p>
           <p id="use-hyperliquid" hidden>
             Positions and open orders stay on Hyperliquid, also while this page is not connected. You can always close and
             cancel them at <a href="https://app.hyperliquid.xyz/trade" target="_blank" rel="noopener">app.hyperliquid.xyz</a>.
@@ -119,6 +119,11 @@
 
           <div id="holdings" hidden>
             <p id="balance"></p>
+            <p id="spot-only" class="trade-message" hidden>
+              You have <span id="spot-amount"></span> in your spot balance. To trade here, move it to perps at
+              <a href="https://app.hyperliquid.xyz/trade" target="_blank" rel="noopener">app.hyperliquid.xyz</a>: under "Balances", next to
+              "USDC (Spot)", press "Transfer to Perps".
+            </p>
             <h3>Positions</h3>
             <p id="positions-message"></p>
             <ul id="positions" class="rows"></ul>

@@ -127,7 +127,8 @@ reserved for you: someone else can still deploy it first.
 
 The app starts with live Hyperliquid prices, candles and trading, one server route, the
 deploy workflow, and an `AGENTS.md` that teaches your coding agent the project.
-Orders are real, on Hyperliquid only, and signed in the trader's browser.
+Orders are real, on Hyperliquid only, and signed in the trader's browser. A trader connects
+their own wallet and approves a key that the page makes: it can trade for 30 days, but not withdraw.
 
 ### Start a bot
 

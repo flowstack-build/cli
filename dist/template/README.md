@@ -63,8 +63,8 @@ keep `.env` complete.
 
 ## Trading
 
-The app has an order ticket for Hyperliquid. A trader connects by typing the private key
-of a Hyperliquid API wallet into the app. The key stays in their browser.
+The app has an order ticket for Hyperliquid. A trader connects a wallet and approves a key that
+the page has made: it can trade for 30 days, but not withdraw, and stays in their browser.
 
 Orders are real, and trading works only at the app's flowstack.build address, not on
 localhost. Push a branch and use its preview to try a change.

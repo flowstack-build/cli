@@ -12,7 +12,15 @@ export interface ApiWallet {
   /** The API wallet's own address, worked out from its key. It can trade for the account but not withdraw. */
   address: `0x${string}`;
   privateKey: string;
+  /** When it stops working, in milliseconds, if this page made it. */
+  validUntil?: number;
+  /** When the trader approved it here. Not every server of Hyperliquid knows it in the first seconds. */
+  approvedAt?: number;
 }
+
+export const ENDED = 'The time of your approval is over, so this page cannot trade any more. Connect your wallet again. Your positions and orders stay at Hyperliquid.';
+/** Some time before Hyperliquid refuses the key, so that no order fails because of it. */
+export const hasEnded = ({ validUntil = Infinity }: ApiWallet) => Date.now() > validUntil - 60_000;
 
 /** Every key typed or loaded since the page opened, so that safeMessage() can recognize it. */
 const keys = new Set<string>();
@@ -38,7 +46,9 @@ function addressOf(privateKey: string): `0x${string}` {
 export function savedApiWallet(): ApiWallet | undefined {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
-    return saved ? readApiWallet(saved.account, saved.privateKey) : undefined;
+    if (!saved) return undefined;
+    const { validUntil, approvedAt } = saved as ApiWallet;
+    return { ...readApiWallet(saved.account, saved.privateKey), ...(validUntil && { validUntil, approvedAt }) };
   } catch {
     return undefined;
   }

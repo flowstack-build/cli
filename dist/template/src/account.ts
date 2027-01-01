@@ -1,6 +1,7 @@
 // Connects one Hyperliquid account for trading, and reports whether it is usable.
-import { MAIN_WALLET_KEY, safeMessage, type ApiWallet } from './api-wallet';
+import { ENDED, hasEnded, MAIN_WALLET_KEY, safeMessage, type ApiWallet } from './api-wallet';
 import { fetchRole } from './hyperliquid';
+import { pause } from './pause';
 import { loadSigningClient, TRADING_SERVER, type CreateSigningClient, type Exchange } from './signing-client';
 import { getTradeToken, refuseTradeToken } from './trade-token';
 
@@ -32,6 +33,8 @@ export class TradingAccount {
   address?: string;
   /** Whether the last `connect` failed because Hyperliquid does not know this key as an API wallet of this account. */
   isKeyRefused = false;
+  /** When the API wallet stops working, if this page made it. */
+  get validUntil(): number | undefined { return this.wallet?.validUntil; }
   private lastStatus: AccountStatus = 'disconnected';
   private wallet?: ApiWallet;
   private client?: ReturnType<CreateSigningClient>;
@@ -64,6 +67,7 @@ export class TradingAccount {
    * orders. So this starts a new one, and until that has everything the account is `waking`.
    */
   checkAwake() {
+    if (this.wallet && hasEnded(this.wallet)) this.disconnect(ENDED);
     const gap = Math.abs(Date.now() - this.lookedAt);
     this.lookedAt = Date.now();
     const version = this.exchange?.store.getTickersVersion() ?? NaN;
@@ -167,8 +171,17 @@ export class TradingAccount {
 class KeyRefused extends Error {}
 
 /** Throws unless Hyperliquid knows the key as an API wallet of this account. */
-async function checkKey({ account, address }: ApiWallet) {
-  const { role, owner } = await fetchRole(address);
+async function checkKey({ account, address, validUntil, approvedAt = -Infinity }: ApiWallet) {
+  const ask = () => fetchRole(address);
+  let { role, owner } = await ask();
+  const isNew = Math.abs(Date.now() - approvedAt) < NEW_FOR;
+  for (let i = 0; i < 10 && isNew && owner !== account; i++) {
+    await pause(1_000);
+    ({ role, owner } = await ask());
+  }
+  // Not a KeyRefused, which would delete the only copy of a key that may work in a moment.
+  if (isNew && owner !== account) throw new Error('Hyperliquid does not show your new approval yet. This page has kept the key: press "Connect again" in a minute.');
+  if (validUntil && owner !== account) throw new KeyRefused('The approval of this page does not count any more: you connected this app on another device, or removed or replaced it at Hyperliquid. Connect your wallet again.');
   if (role === 'user') throw new KeyRefused(MAIN_WALLET_KEY);
   if (owner && account === address) throw new KeyRefused('That is the address of the API wallet itself. Enter the address of your main account, which created it.');
   // Orders go to the account behind the key, whatever address was typed.
@@ -177,6 +190,9 @@ async function checkKey({ account, address }: ApiWallet) {
       : 'Hyperliquid does not know an API wallet with this key. The key may be wrong or expired, or it may be the key of a main wallet, which you must never type into an app.');
   }
 }
+
+/** So long after the approval, an answer without the key does not mean that somebody removed it. */
+const NEW_FOR = 120_000;
 
 const clientStalled = () => new Error('The code that signs orders did not load within 30 seconds. Nothing was traded. Try again: what has loaded so far is kept.');
 
