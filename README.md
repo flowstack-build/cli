@@ -83,7 +83,7 @@ flowstack logs
 
 It shows each kind of error of the last seven days once, with its stack, the request, how often it came, and when and with which commit it began. Then
 come the last requests that wrote something with `console`, equal ones once. A request that went well and wrote nothing is not listed. Every run of a
-[scheduled job](https://github.com/flowstack-build/deploy-action#scheduled-jobs) is counted, also one that wrote nothing: how often it answered with which HTTP status, and when first and last. Add `--branch <branch>` for a preview, or `--lines 500` for more.
+[scheduled job](https://github.com/flowstack-build/deploy-action#scheduled-jobs) is counted, also one that wrote nothing: how often it answered with which HTTP status, and when first and last. A job that you removed stays in the list for seven days after its last run, with the time of its removal. Add `--branch <branch>` for a preview, or `--lines 500` for more.
 
 - **Only people who can write to the app's GitHub repository can read its log.** About twice a day, the command proves that for you: it creates a branch called `flowstack-logs-…`
   with your `gh`, waits for the short run that it starts, and deletes it. That takes about half a minute. You never create or paste a token, and Flowstack never gets one from you.
@@ -121,7 +121,8 @@ flowstack init night-owl-charts
 ```
 
 This writes the app to `night-owl-charts/`, runs `git init` on `master`, and prints
-how to run it and put it online. It does not create a repository or push. Add
+how to run it and put it online. `flowstack.cli` in the app's `package.json` is the
+version that made it. It does not create a repository or push. Add
 `--github` to do that too:
 
 ```sh

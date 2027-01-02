@@ -6,6 +6,7 @@ import {
 } from './hyperliquid';
 import { MarketList } from './market-list';
 import { beat } from './pause';
+import { scrollByCode } from './steady-clicks';
 import { HyperliquidStream, type StreamStatus } from './stream';
 import { TradePanel } from './trade-panel';
 import { account, prices } from './trading';
@@ -30,9 +31,9 @@ const list = new MarketList($('market-list'), next => {
   selectMarket(next);
   // At once: a smooth scroll would pass the trading buttons under a finger that taps twice.
   if (isFromTicket) {
-    $('trade').scrollIntoView();
+    scrollByCode(() => $('trade').scrollIntoView());
     holdTicket();
-  } else window.scrollTo(0, 0);
+  } else scrollByCode(() => window.scrollTo(0, 0));
   isFromTicket = false;
 });
 $('other-coin').onclick = () => { isFromTicket = true; };

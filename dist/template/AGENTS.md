@@ -29,7 +29,7 @@ gh repo create flowstack-starter --private --source . --push
 ```
 
 If `git remote` prints `origin`, the app has its repository already. Then put new work on a branch, which gets
-[its own preview](#deploys-and-previews), until it is ready to show.
+[its own preview](#deploys-and-previews).
 
 ## Layout
 
@@ -60,11 +60,12 @@ If `git remote` prints `origin`, the app has its repository already. Then put ne
 | `src/format.ts` | Price, percent and dollar formatting |
 | `src/style.css` | All styles. Colors are variables at the top. |
 | `public/` | Files served as they are |
+| `package.json` | `flowstack.cli` is the version of the Flowstack CLI whose starter this app has. An update begins there and writes in the new one. No field: the app is from 0.6.1 or older. |
 | `api/` | Server routes, one file per URL |
 | `.github/workflows/flowstack.yml` | Deploys every push, passes on the [keys and settings](#keys-and-settings-for-api-routes), and removes a branch's preview when the branch is deleted. Edit it only for [a server or a database](#a-server-of-the-apps-own). |
 | `.env` | [Keys and settings](#keys-and-settings-for-api-routes). Create it when you need it. Git ignores it. |
 
-There is no UI framework. If the app outgrows plain TypeScript, add one through its Vite plugin and keep the build output in `dist/`.
+There is no UI framework. To add one, use its Vite plugin and keep the build output in `dist/`.
 
 Write every file name with its exact capitals: on a Mac or on Windows, `Style.css` also finds `style.css`, but the deploy runs
 on Linux. To change capitals, use `git mv`, and for a folder use it twice, through another name.
@@ -85,8 +86,7 @@ Everything comes from Hyperliquid's public API, straight from the browser, with 
 - `bbo`, `trades` and `candle` come only when something changes. On a quiet market, the first can take minutes.
 - `trades` starts with the last 30, oldest first, and again after every reconnect. On a quiet market they can be a day old, so show each trade's time.
   Count or alert only on trades with a later `time` than the last one in a panel's first message, and never compare it with the device's clock.
-- For a price alert, use `activeAssetCtx` or `bbo` of that market, not `allMids`. Fire once when the price
-  crosses the level, and say on the page that it works only while the page is open.
+- For a price alert, use `activeAssetCtx` or `bbo` of that market, not `allMids`. Fire once when the price crosses the level, and say that the page must be open.
 - Subscribe only to coins that `fetchMarkets()` returned. An unknown coin makes Hyperliquid close the whole connection.
 - For more over HTTP, add a function next to `fetchMarkets()` that calls `info()`, such as with `{ type: 'clearinghouseState', user }`
   for the positions of another wallet.
@@ -142,7 +142,7 @@ These rules are for every change. Code that orders without a click has [more of 
 - **Closing asks first, and so does cancelling a stop or a take-profit.** Keep that in your own lists with `ask`, as `render()` in `src/trade-panel.ts` does.
   Name the coin, the side and the size in it, and close a copy, `{ ...position }`, because the client changes its own. The question goes away when its text
   changes, so never put a live number in it. If the owner wants no question, leave it out, tell them what a wrong tap costs, and keep the `RowList`.
-- Give every action of a row a different `label` that never changes, so without a number.
+  Give every action of a row a different `label` that never changes, so without a number.
 - Show each request with its `message`. An order is placed only once its state is `confirmed`:
   - `confirmed`: accepted, not filled. Even a market order can fill in part, also one that closes: its `message` says so. So never write "closed", "done" or
     "all" for it. Read what the trader holds from `positions` and `orders`, again on every change, and skip orders with the status `creating`. After closing
@@ -155,7 +155,7 @@ These rules are for every change. Code that orders without a click has [more of 
   - `onHold`: an order with a `signal` in place of `isClick` was not sent, because the page may be late. It is not in `desk.requests`, so show
     its `message` with `notice()` from `src/row-list.ts`. Buttons use `isClick` and never get it.
 - **A size that comes from a position goes out only through `desk.closePart(position, 0.5)` or `desk.addPart(position, 0.1)`**, where 0.01 is 1 %
-  and 1 is all of it, or at market through `desk.place()` with the option `position`, such as to turn one around. Anything else orders twice when
+  and 1 is all of it, or at market through `desk.place()` with the option `position`. Anything else orders twice when
   it is pressed again while an order has no answer or the page is late. These send nothing until this page and Hyperliquid show the size in
   `position`: the request is `notSent` then, and its `message` says why. In the `actions` of `src/trade-panel.ts`:
   ```ts
@@ -165,8 +165,13 @@ These rules are for every change. Code that orders without a click has [more of 
     disabled: !isConnected || desk.isBusy(`close part ${position.symbol}`),
     run: () => this.canTrade() && desk.closePart(position, 0.5),
   }, {
+    label: 'Add 10%',
+    ask: `Add ${desk.partOf(position, 0.1)} to ${position.symbol} ${position.side} ${position.contracts} at market? An order without an answer can still fill later, even after "Close at market".`,
+    disabled: !isConnected || desk.isBusy(`add part ${position.symbol}`),
+    run: () => this.canTrade() && desk.addPart(position, 0.1),
+  }, {
     label: 'Turn around',
-    ask: `Turn ${position.symbol} ${position.side} ${position.contracts} around at market?`,
+    ask: `Turn ${position.symbol} ${position.side} ${position.contracts} around at market? An order without an answer can still fill later, and after "Close at market" open double the size.`,
     disabled: !isConnected || desk.isBusy(`turn ${position.symbol}`),
     run: () => this.canTrade() && desk.place({ symbol: position.symbol, side: position.side === 'long' ? 'sell' : 'buy', type: 'market',
       amount: 2 * position.contracts, reduceOnly: false }, `Turn ${position.symbol} ${position.side} around`, { purpose: `turn ${position.symbol}`, isClick: true, position }),
@@ -178,15 +183,13 @@ These rules are for every change. Code that orders without a click has [more of 
       .filter(({ symbol, reduceOnly, status }) => symbol === position.symbol && !reduceOnly && status !== 'creating').map(order => desk.cancel(order))]),
   }
   ```
-  For a tenth more, write "Add … to" in the question, and use `add part` and `desk.addPart(position, 0.1)`.
   Hyperliquid cancels stop losses and take-profits, usually within seconds, once their position is closed. After turning around, count on having
-  none, and look at `orders`: limit orders in that coin can stay open. The last button does not cancel stop losses and take-profits, because they protect the rest if it
-  filled in part. A limit order that fills before its cancel leaves a position, and an order without an answer yet is not canceled. So name what is
-  still there in the coin, from `positions` and `orders`, again on every change. Practice has no stop losses, so try this on a preview.
-  Never disable "Close at market" because of a part: it works at all times. Keep the list of sent orders on the page: an order without an answer
-  holds up every part in its coin until the trader has pressed "I checked it" there, and for a minute after that. If it arrives even later, or two
-  devices press in the same second, it counts twice. After "Close at market", it can open a position again, and one that turns it around even one of
-  double the size: say so at every button whose order can open or grow a position.
+  none, and look at `orders`: limit orders in that coin can stay open. The last button leaves stop losses and take-profits, which protect the rest if it filled in part.
+  A limit order that fills before its cancel leaves a position, and an order without an answer yet is not canceled. So name what is still there in the
+  coin, again on every change. Practice has no stop losses, so try this on a preview.
+  A disabled button keeps its label. The list of sent orders says why nothing goes out, so keep it on the page: an order without an answer holds up every
+  part in its coin until the trader has pressed "I checked it" there, and for a minute after that. If it arrives even later, or two devices press at
+  once, it counts twice: warn of that in the question of every button whose order can open or grow a position. Never disable "Close at market": it works at all times.
 - For a limit order such as "take half at 2,100", look for one in the coin's `orders` first, and place none while one in this coin has no
   answer, or each press adds one. Place it without `position`.
 - An add keeps the position's leverage and margin type. A stop loss for the whole position covers it, and one with a size of its own does not grow.
@@ -216,7 +219,7 @@ These rules are for every change. Code that orders without a click has [more of 
   client signs with the margin type that it last heard. The most is a market's `maxLeverage`. It counts for open positions and orders too: say so there.
 - A button that shows a price, such as a row of an order book, must order at the price that the trader saw: keep it in a
   variable on `pointerdown`, and use that one in `click`.
-- Keep Buy and Sell in place: new rows and messages go below them, all above has a fixed height, and code never scrolls smoothly.
+- Keep Buy and Sell in place: new rows and messages go below them, all above has a fixed height, and code scrolls only in `scrollByCode()`, never smoothly.
 - A browser test, such as with Playwright, has to wait 1.3 seconds before each click in a `RowList`, also after the row was scrolled.
 - After the device slept, the status is `waking` until prices, positions and orders are read again, and nothing can be sent.
   Then `account.exchange` is a new object, so never keep it in a variable. Keep the line with `beat()` in `src/main.ts`, or a hidden tab counts as asleep.
@@ -241,10 +244,10 @@ These rules are for every change. Code that orders without a click has [more of 
   accounts, the page says what is on spot and how the trader moves it at Hyperliquid. This app cannot move it.
 - **On localhost, trading is always practice, and on flowstack.build it is always real.** There is no switch, and there must never be one.
   `npm run dev` puts `dev/practice.ts` in place of `src/signing-client.ts`: a made-up account with three positions, one of them below $10,
-  at live prices. Before every push, press each trading button there twice, with each choice that the bar on top offers for the next orders, and
-  again after "I checked it". Then look at the size of the position: that is where buttons order twice.
-- Practice does not prove that an order works at Hyperliquid. It has no wallets, stop losses, fees, funding or strategies, and its balance stays the same. Nor
-  can it test two tabs or a reload. So push a branch after it, and make the first real try there with a small amount. Tell the owner that this is real money.
+  at live prices. Before every push, press each trading button there twice, with each choice of the bar on top, and again after "I checked it". Then
+  look at the size of the position.
+- Practice has no wallets, stop losses, fees, funding or strategies, its balance stays the same, and it cannot test two tabs or a reload. So push a branch
+  after it, and make the first real try there with a small amount. Tell the owner that this is real money.
 - Never import anything from `dev/` in `src/`, and keep the plugin `practice` in `vite.config.ts` as it is: it keeps practice out of the build.
 
 ### Orders without a click
@@ -362,12 +365,10 @@ export default async function handler(request: RouteRequest): Promise<Response> 
   Exchanges allow far fewer, so load many markets with one request, such as Hyperliquid's `metaAndAssetCtxs`, not with one for each.
 - Code outside the function also runs once during the deploy. If it throws, calls `fetch`, sets a timer or creates a random value
   or ID, the deploy fails, although `npm run dev` and `npm run build` work. Put such code inside the function.
-- Read the time inside the function too: outside it, `Date.now()` is 0 once deployed, but right in `npm run dev`.
-- Do not count on global variables: they can reset between any two requests.
+- Read the time inside the function too: outside it, `Date.now()` is 0 once deployed. Global variables can reset between any two requests.
 - Anyone can call these URLs. Check input, and return an error status with a message when something fails.
-- Call public APIs straight from the browser, unless the work belongs on a server, as `api/volatility/[coin].ts` shows.
 - Binance, Bitget and Deribit answer a deployed route with HTTP 403, although they work in `npm run dev`, and OKX and Hyperliquid at times
-  with 429 (measured in December 2026). So load such prices in the browser. From a server, the WebSockets of Hyperliquid, OKX, Bitget and
+  with 429. So load public prices in the browser. From a server, the WebSockets of Hyperliquid, OKX, Bitget and
   Binance's spot market (`wss://data-stream.binance.vision`) work too. [Try each one on a preview first](https://flowstack.build/docs/api-routes#which-exchanges-answer-a-server-here).
 - After a 429, a route asks for prices once more after 5 seconds. Never repeat an order for it. Show each price with its time, and never trade on an old one.
 
@@ -405,8 +406,7 @@ code cannot, and must never contain a key.
 
 - **Anyone can call an `api/` route, so anyone can use up a paid key through it.** Let the route make only the requests that the
   app needs, never let the caller choose the address, and suggest a spending limit at the provider.
-- Never return a key from a route, log it, or put it in the text of an error, which previews show. In `.env`, never start a name with `VITE_`: Vite copies those
-  into the page.
+- Never return a key from a route, log it, or put it in the text of an error, which previews show. In `.env`, never start a name with `VITE_`: Vite copies those into the page.
 - Store the file before the push that uses a new value. If one is missing, the deploy goes on, and its warning names it and says what to do.
 - The command replaces the whole list, and GitHub never shows the old one, so keep `.env` complete. If the live app has a value that
   the code still names and the new list does not, the deploy stops and names it. For a value that the app can do without, keep the

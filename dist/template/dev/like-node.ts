@@ -13,14 +13,42 @@ import path from 'node:path';
  * `load` is Cloudflare's own fetch, for requests that must stay as they are.
  */
 const globals = (keepsCaches: boolean, own?: string) => `
+import { AsyncLocalStorage } from 'node:async_hooks';
 const plain = globalThis.fetch;
-let refusal;
-/** For a server that Cloudflare has replaced: from now on, no call leaves, whoever makes it. Those that are on their way go on. */
-export const refuseCalls = refused => { refusal = refused; };
+let isStopped = false;
+/** The calls and connections of which something has left. */
+const sent = new WeakSet();
+export const noteSent = way => { sent.add(way); };
+/** For an object of node:net that connects once more. */
+export const forgetSent = way => { sent.delete(way); };
+/** For a server that Cloudflare has replaced: from now on, nothing leaves, whoever sends it. Calls that are on their way go on. */
+export const stopSending = () => { isStopped = true; };
+/**
+ * Each way out asks here before it sends, and gives the call or connection. Returns why nothing may leave any more, or undefined. An app that hears that nothing was sent sends its
+ * order again, so this must never say it of a call or connection of which something has left. Nobody here knows whether a new one is a second try, such as of axios-retry, so it speaks only of this one.
+ */
+export const findRefusal = way => isStopped ? new Error('Cloudflare has replaced this server, and the new one goes on. ' + (sent.has(way)
+  ? 'Something of this call or connection was sent before, and only the rest was not, such as a redirect or more data. After an order, first ask the exchange what became of it.'
+  : 'This try was not sent. If your code or a package tried it before, that one can have arrived: then first ask the exchange what became of it.')) : undefined;
 /** Only after a moment, because many packages try again at once. A server with such a loop would do nothing else, and never end. */
-const refuse = () => new Promise((_, reject) => setTimeout(() => reject(refusal()), 100));
+export const failLate = error => new Promise((_, reject) => setTimeout(reject, 100, error));
+/** The call that goes on with a redirect. Packages such as axios follow one themselves, with a new request. */
+const calls = new AsyncLocalStorage();
+/** Runs what a package does with an answer. */
+export const withAnswer = (isRedirect, work) => {
+  const call = {};
+  noteSent(call);
+  return calls.run(isRedirect ? call : undefined, work);
+};
+const currentCall = () => calls.getStore() ?? {};
+function send(call, ...values) {
+  const refusal = findRefusal(call);
+  if (refusal) return failLate(refusal);
+  noteSent(call);
+  return plain(...values);
+}
 /** What all calls end up in: fetch(), node:http, and the handshake of the package ws. */
-export const load = (...values) => refusal ? refuse() : plain(...values);
+export const load = (...values) => send(currentCall(), ...values);
 const all = globalThis.caches;
 const own = name => {
   const ask = method => async (...values) => (await all.open(${JSON.stringify(`${randomUUID()} `)} + name))[method](...values);
@@ -109,8 +137,9 @@ async function follow(input, options) {
   if (mode === 'follow' && !isStream) copy = sendsRequest ? request.clone() : options.body == null ? undefined : new Response(options.body);
   // Cloudflare does not know the value "error".
   options.redirect = 'manual';
+  const call = currentCall();
   for (let count = 0; ; count++) {
-    const response = await load(input, options);
+    const response = await send(call, input, options);
     if (!REDIRECTS.includes(response.status) || !response.headers.has('location')) {
       copy?.body.cancel().catch(() => {});
       return count ? markRedirected(response) : response;
@@ -173,6 +202,7 @@ globalThis.fetch = async (input, init) => {
 const HTTP_CLIENT = `
 import { EventEmitter } from 'node:events';
 import { ClientRequest } from 'node:http';
+import { withAnswer } from 'flowstack:globals';
 const { emit, on, setHeader } = ClientRequest.prototype;
 const waiting = new WeakSet();
 class Socket extends EventEmitter {
@@ -201,6 +231,7 @@ ClientRequest.prototype.emit = function (name, ...values) {
     // A date in a cookie has a comma too, but no name and "=" after it.
     if (cookies) response.headers['set-cookie'] = [cookies].flat().flatMap(text => text.split(/, *(?=[^;,=\\s]+=)/));
     if (!response.rawHeaders.length) response.rawHeaders = Object.entries(response.headers).flatMap(([header, value]) => [value].flat().flatMap(text => [header, text]));
+    return withAnswer(response.statusCode >= 300 && response.statusCode < 400 && Boolean(response.headers.location), () => emit.call(this, name, ...values));
   }
   return emit.call(this, name, ...values);
 };

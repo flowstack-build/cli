@@ -1,4 +1,4 @@
-import { lastWork, orderOnce, SteadyButtons } from './steady-clicks';
+import { lastWork, orderOnce, scrollByCode, SteadyButtons } from './steady-clicks';
 
 export interface Row {
   key: string;
@@ -14,6 +14,8 @@ export interface Row {
   actions: { label: string; run: () => unknown; ask?: string; disabled?: boolean }[];
 }
 
+const allLists: RowList[] = [];
+
 /**
  * A list with buttons whose text can change many times a second. It keeps its elements, so a click never misses. Rows come and
  * go, so a click counts only on a button that has been at that spot for a second. Any other does nothing, and the trader is told.
@@ -26,9 +28,10 @@ export class RowList {
   /** Until when the place of a row that went stays empty. Each further tap there makes it longer. */
   private empty = new Map<Element, number>();
   /** The question that a row asks right now, and where that row was then. */
-  private question?: { ask: string; item: HTMLLIElement; element: HTMLElement; button: HTMLButtonElement; top: number; at: number };
+  private question?: { ask: string; item: HTMLLIElement; element: HTMLElement; button: HTMLButtonElement; top: number; width: number; at: number };
 
   constructor(private list: HTMLElement) {
+    allLists.push(this);
     this.steady = new SteadyButtons(list);
     setInterval(() => { this.steady.look(); this.checkQuestion(); this.closeGaps(); }, 100);
   }
@@ -98,7 +101,9 @@ export class RowList {
 
   /** Asks in the row itself, where the style hides everything else. "Go back" lies where the button was, so no quick or repeated click there can confirm. */
   private ask(ask: string, run: () => unknown, item: HTMLLIElement, button: HTMLButtonElement) {
-    this.endQuestion();
+    // First, because a question that ends in another row moves this one, and the pointer stays. Later, that would end this question too.
+    const pressed = button.getBoundingClientRect();
+    for (const list of allLists) list.endQuestion();
     const element = Object.assign(document.createElement('div'), { className: 'question', role: 'group', ariaLabel: ask, tabIndex: -1 });
     const [text, confirm, back] = [document.createElement('span'), newButton('Confirm'), newButton('Go back')];
     // The rows below stay where they are.
@@ -107,11 +112,22 @@ export class RowList {
     text.textContent = ask;
     element.append(text, confirm, back);
     item.append(element);
-    // A button over the whole row leaves half of it. "Confirm" goes to the other side when "Go back" would cover a part of it.
-    const [one, other] = [confirm, back].map(choice => choice.getBoundingClientRect());
-    if (one.left < other.right && other.left < one.right && one.top < other.bottom && other.top < one.bottom) confirm.style.marginLeft = 'auto';
+    // A long text goes beside "Go back", or below it if that leaves too little room.
+    const line = text.getBoundingClientRect(), there = back.getBoundingClientRect();
+    if (overlap(line, there)) {
+      if (there.left - line.left > 200) Object.assign(text.style, { width: '100%', boxSizing: 'border-box', paddingRight: `${element.getBoundingClientRect().right - there.left + 12}px` });
+      else text.style.paddingTop = `${there.bottom - line.top + 12}px`;
+    }
+    // "Confirm" never lies under "Go back" or where the trader has just pressed: it goes to the other side, or below both.
+    const isInTheWay = () => [pressed, back.getBoundingClientRect()].some(place => overlap(confirm.getBoundingClientRect(), place));
+    if (isInTheWay()) confirm.style.marginLeft = 'auto';
+    if (isInTheWay()) {
+      Object.assign(text.style, { width: '100%', boxSizing: 'border-box' });
+      Object.assign(confirm.style, { marginLeft: '', marginTop: `${Math.max(0, Math.max(pressed.bottom, there.bottom) - confirm.getBoundingClientRect().top + 12)}px` });
+    }
+    scrollByCode(() => this.reveal([item, confirm], isInTheWay));
     element.focus({ preventScroll: true });
-    this.question = { ask, item, element, button, top: this.steady.placeOf(item).top, at: performance.now() };
+    this.question = { ask, item, element, button, top: this.steady.placeOf(item).top, width: item.offsetWidth, at: performance.now() };
 
     // Both do nothing for the first second.
     for (const choice of [confirm, back]) void orderOnce(choice);
@@ -124,10 +140,18 @@ export class RowList {
     };
   }
 
-  /** Whether there is a question. It ends when its row has moved, or after 10 seconds. */
+  /** The row can have grown past the edge of the screen. Scrolls no further than needed, and not at all if that brings "Confirm" to where the trader has just pressed. */
+  private reveal(parts: HTMLElement[], isInTheWay: () => boolean) {
+    const before: [Element, number][] = [];
+    for (let area: Element | null = this.list; area; area = area.parentElement) before.push([area, area.scrollTop]);
+    for (const part of parts) part.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    if (isInTheWay()) for (const [area, top] of before) area.scrollTop = top;
+  }
+
+  /** Whether there is a question. It ends when its row has moved or has another width, as on a phone that is turned, or after 10 seconds. */
   private checkQuestion() {
-    const { item, top, at } = this.question ?? {};
-    if (item && (performance.now() - at! > 10_000 || Math.abs(this.steady.placeOf(item).top - top!) > 1)) this.endQuestion(true);
+    const { item, top, width, at } = this.question ?? {};
+    if (item && (performance.now() - at! > 10_000 || item.offsetWidth !== width || Math.abs(this.steady.placeOf(item).top - top!) > 1)) this.endQuestion(true);
     return !!this.question;
   }
 
@@ -143,6 +167,10 @@ export class RowList {
     if (isUnanswered) notice('Nothing was sent, because that row moved or changed, or the question was open for too long.', false);
     void orderOnce(button, run);
   }
+}
+
+function overlap(one: DOMRect, other: DOMRect) {
+  return one.left < other.right && other.left < one.right && one.top < other.bottom && other.top < one.bottom;
 }
 
 const IGNORED = 'That click did nothing, because the buttons had just moved.';

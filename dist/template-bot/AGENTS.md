@@ -20,8 +20,9 @@ Everything that is only in memory is then gone. Every `time` in the code and the
 | `database.js` | The tables | New data to keep |
 | `local.js` | Lets the bot on this computer take the values for alerts only from `.env` | New values: add their names |
 | `server.js` | The addresses `/api/run`, `/api/run-once` and `/api/state` | Rarely |
+| `package.json` | `flowstack.cli` is the version of the Flowstack CLI whose starter this bot has. No field: the bot is from 0.6.1 or older | An update begins there and writes in the new one |
 | `public/index.html` | The page, without a build | What the user wants to see |
-| `vercel.json` | How often the bot runs, at most once a minute, in UTC. Without `crons`, the page says that the bot is off | Rarely |
+| `vercel.json` | How often the bot runs, at most once a minute, in UTC | Rarely |
 
 ## Change the rule
 
@@ -38,7 +39,7 @@ A bot that has run already keeps its trades and its play money. What a change do
 
 - **`START_BALANCE`:** counts only for markets that the bot has not looked at yet. The others go on with what they have.
 - **`MINUTES`:** the bot goes on with the first candle of the new length that ends after the last one that it looked at.
-- **`FEE`, `SLIPPAGE`:** count from the next order on. Old trades keep theirs.
+- **`FEE`, `SLIPPAGE`:** count from the next order on.
 - **A market:** a new one, such as `XRP/USD`, starts with `START_BALANCE`. A removed one leaves the page with its trades and result, and goes on if it comes back.
 - **To start again from nothing,** give the file in `database.js` another name. Tell the user first: the page then no longer shows the old trades.
 
@@ -70,7 +71,7 @@ npm test
 npm run dev
 ```
 
-`npm install` can warn that `prebuild-install` is no longer maintained. It is a part of `better-sqlite3`, and there is nothing to do.
+`npm install` can warn that `prebuild-install` is no longer maintained. It is a part of `better-sqlite3`: ignore that.
 
 Open http://localhost:3000 and press "Run the bot once". The first run goes through the last hours of real candles, so the page shows at once what the rule
 would have done. To see that again after a change, stop the server, delete `data.db`, and start it again.
@@ -93,7 +94,7 @@ itself works there, ask the user first, and then call the Flowstack MCP server's
 
 ## Messages to the user
 
-There are two kinds, and the user may not know of either. **Once the bot is online, offer both by yourself.** Only the live app sends them.
+**Once the bot is online, offer both by yourself.** Only the live app sends them.
 
 ### For each trade
 

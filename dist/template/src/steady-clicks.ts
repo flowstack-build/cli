@@ -48,6 +48,14 @@ export async function orderOnce(button: HTMLButtonElement, work?: () => unknown)
   }
 }
 
+const allSteady: SteadyButtons[] = [];
+/** Use this for every scroll by the app's own code. Otherwise a finger that moved just before makes it look like the trader's, and a button that comes under it takes the next tap. */
+export function scrollByCode(scroll: () => void) {
+  for (const steady of allSteady) steady.look();
+  scroll();
+  for (const steady of allSteady) steady.look(false);
+}
+
 /** Knows where the buttons of a list were during the last second. Rows come and go, which moves other buttons under a finger. */
 export class SteadyButtons {
   private looks: { at: number; places: Map<Element, Place> }[] = [];
@@ -59,6 +67,7 @@ export class SteadyButtons {
 
   constructor(private list: HTMLElement) {
     this.scroll = scrollOf(list);
+    allSteady.push(this);
     document.addEventListener('pointerdown', event => {
       this.look();
       // It can be on the scroll bar.
@@ -68,11 +77,12 @@ export class SteadyButtons {
   }
 
   /** Call this ten times a second. */
-  look() {
+  look(canBeTrader = true) {
     const { looks, list, scroll } = this;
     const at = now();
     const next = this.scroll = scrollOf(list);
     // The browser also scrolls by itself, for example when a row goes at the end of the page. The trader does not expect that.
+    if (!canBeTrader) this.steeredAt = -Infinity;
     if (next.top !== scroll.top && at - this.steeredAt < STEERING) {
       this.steeredAt = at;
       if (next.height === scroll.height) this.scrolled += next.top - scroll.top;

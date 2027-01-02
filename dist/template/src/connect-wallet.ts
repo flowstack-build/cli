@@ -5,7 +5,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { shortAddress } from './format';
 import { chainOf, findWallets, isTooOld, MAX_FEE, openAccount, signApproval, type ApprovalRequest, type WalletProvider } from './main-wallet';
 import { loadApprovals, type ApprovalError, type NamedApiWallet, type PreparedApprovals } from './signing-client';
-import { orderOnce } from './steady-clicks';
+import { orderOnce, scrollByCode } from './steady-clicks';
 
 export const DAYS = 30;
 /** What a trader connects, what each side sees, and how to take it back. */
@@ -318,6 +318,6 @@ export class ConnectWallet {
       }),
     );
     // On a phone, the buttons of a longer step would be below the screen. Not in the ticket, where it would move Buy and Sell.
-    if (this.account && !this.feeFor && !this.hasScrolled) this.root.scrollIntoView({ block: 'nearest' });
+    if (this.account && !this.feeFor && !this.hasScrolled) scrollByCode(() => this.root.scrollIntoView({ block: 'nearest' }));
   }
 }
