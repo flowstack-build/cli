@@ -257,7 +257,7 @@ What works:
 - Of the live apps and previews of a GitHub account, 3 live ones and 5 previews can have such a server.
 - A bot that has to run all the time does not work, because its server ends with the last visitor. A [scheduled job](https://flowstack.build/docs/scheduled-jobs) runs without visitors, at most once a minute. [The bot starter](#start-a-bot) works this way.
 - Routes in `api/` that were written for Vercel, or with Express, work as they are. Variables that are set only at the old
-  host are not copied. To get them from Vercel, run `vercel env pull .env.local --environment=production` before the import.
+  host are not copied. To get them from Vercel, run `vercel link`, then `vercel env pull .env.local --environment=production`, before the import.
   For values of the type Secret, which is the default in production, Vercel only writes `[SENSITIVE]`: put the real value there, or a new key from its provider.
 - The visitor's address is in `x-forwarded-for` and `x-real-ip`, as on Vercel, and a visitor cannot fake it.
 - When a route or a server crashes, its preview address shows why. The live app tells only you, in [its log](#what-went-wrong-in-the-live-app). If a framework has an error

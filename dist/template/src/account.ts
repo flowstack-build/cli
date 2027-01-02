@@ -3,7 +3,7 @@ import { ENDED, hasEnded, MAIN_WALLET_KEY, safeMessage, type ApiWallet } from '.
 import { fetchRole } from './hyperliquid';
 import { pause } from './pause';
 import { IS_PRACTICE, loadSigningClient, TRADING_SERVER, type CreateSigningClient, type Exchange } from './signing-client';
-import { getTradeToken, refuseTradeToken } from './trade-token';
+import { getTradeToken, isAtOwnDomain, orders, refuseTradeToken } from './trade-token';
 
 const CONNECT_TIMEOUT = 30_000;
 /** This page looks at the clock every second, so a longer gap means that the device slept. */
@@ -18,7 +18,7 @@ export type AccountStatus = 'disconnected' | 'connecting' | 'connected' | 'recon
 
 /** Why nobody can trade on this page, or undefined if they can. */
 export function tradingUnavailable(): string | undefined {
-  if (!IS_PRACTICE && !location.hostname.endsWith('.flowstack.build')) return 'Trading only works at the app\'s flowstack.build address. Push a branch and open its preview.';
+  if (!IS_PRACTICE && !location.hostname.endsWith('.flowstack.build') && !isAtOwnDomain()) return 'Trading only works at the app\'s flowstack.build address. Push a branch and open its preview.';
 }
 
 /** Never create a second one: use `account` in src/trading.ts. */
@@ -142,6 +142,8 @@ export class TradingAccount {
       else await withTimeout(ready, () => new Error(`The trading server did not open the account within 30 seconds. Nothing was traded. ${clientProblem ? `Last error: ${clientProblem}` : 'Try again.'}`));
       if (!isCurrent()) return false;
       this.exchange = exchange;
+      // From here on, the trader can place orders.
+      orders.canBeSent = true;
       this.address = wallet.account;
       exchange.store.subscribe(() => { if (isCurrent()) this.onChange(); });
       this.setStatus('connected');

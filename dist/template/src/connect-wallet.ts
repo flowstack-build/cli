@@ -6,6 +6,7 @@ import { shortAddress } from './format';
 import { chainOf, findWallets, isTooOld, MAX_FEE, openAccount, signApproval, type ApprovalRequest, type WalletProvider } from './main-wallet';
 import { loadApprovals, type ApprovalError, type NamedApiWallet, type PreparedApprovals } from './signing-client';
 import { orderOnce, scrollByCode } from './steady-clicks';
+import { appOfToken, isAtOwnDomain } from './trade-token';
 
 export const DAYS = 30;
 /** What a trader connects, what each side sees, and how to take it back. */
@@ -33,11 +34,18 @@ function shorten(name: string, length: number, letters: number): string {
 /**
  * How this app is called in Hyperliquid's list of API wallets, in at most 16 characters. Two apps never share a name: connecting one
  * would end the key of the other. All previews of an app share one of their own, so that trying one does not disconnect the app.
+ * Only for an address at Flowstack. Use nameHere() for this page.
  */
-export function apiWalletName(hostname = location.hostname): string {
+export function apiWalletName(hostname: string): string {
   const [app, branch] = hostname.split('.')[0]!.split('--');
   return branch === undefined ? shorten(app!, 16, 6) : `${shorten(app!, 8, 5)} preview`;
 }
+
+/**
+ * The same name at a domain of the app's owner as at its address at Flowstack. Never make one from such a domain: many apps are at "www" or "app", and
+ * each would end the keys of the others.
+ */
+const nameHere = async () => apiWalletName(isAtOwnDomain() ? await appOfToken() : location.hostname);
 
 function reasonOf(error: unknown, isUnsure = false): string {
   const code = (error as { code?: unknown })?.code;
@@ -55,6 +63,8 @@ export class ConnectWallet {
   private prepared?: PreparedApprovals;
   private signatures: Partial<Record<ApprovalRequest['kind'], string>> = {};
   private names: string[] = [];
+  /** How this app is called at Hyperliquid, once the steps got that far. */
+  private ownName = '';
   private replaced?: NamedApiWallet;
   /** The account for which something was sent that did not lead to a connection. */
   private sentFor?: string;
@@ -147,13 +157,15 @@ export class ConnectWallet {
   /** `replaces`: the API wallet that the trader gave up, as this page showed it. */
   private async prepare(replaces?: NamedApiWallet) {
     const isCurrent = this.begin();
-    const [account, name] = [this.account!, apiWalletName()];
+    const account = this.account!;
     this.wait('Asking Hyperliquid about your account.');
     try {
-      const [prepare, chainId] = await Promise.all([loadApprovals(), chainOf(this.provider!)]);
-      const prepared = await prepare({ account, chainId, ...(this.feeFor ? {} : { apiWallet: { name, validUntil: Date.now() + DAYS * 86_400_000, replaces } }) });
+      const [prepare, chainId, name] = await Promise.all([loadApprovals(), chainOf(this.provider!), this.feeFor ? undefined : nameHere()]);
       if (!isCurrent()) return;
-      [this.prepared, this.signatures, this.names, this.replaced] = [prepared, {}, [name, ...(replaces ? [replaces.name] : [])], replaces];
+      this.ownName = name ?? '';
+      const prepared = await prepare({ account, chainId, ...(name === undefined ? {} : { apiWallet: { name, validUntil: Date.now() + DAYS * 86_400_000, replaces } }) });
+      if (!isCurrent()) return;
+      [this.prepared, this.signatures, this.names, this.replaced] = [prepared, {}, [...(name === undefined ? [] : [name]), ...(replaces ? [replaces.name] : [])], replaces];
       this.next();
     } catch (error) {
       if (!isCurrent()) return;
@@ -168,7 +180,7 @@ export class ConnectWallet {
    */
   private askToReplace({ code, apiWallets = [] }: ApprovalError, sent?: PreparedApprovals): boolean {
     if (code !== 'nameTaken' && code !== 'noFreeApiWallet') return false;
-    const named = apiWallets.find(({ name }) => name === apiWalletName());
+    const named = apiWallets.find(({ name }) => name === this.ownName);
     // When every place was taken, this app took one over, with its name.
     const own = named ?? apiWallets.find(isLastApproved);
     // The chosen one changed, and there is room again. The client's words say that, and a new start needs no choice.
